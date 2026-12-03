@@ -5,11 +5,34 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.routes.v1 import event_routes as event_routes_v1
 from app.routes.v1 import auth_routes as auth_routes_v1
+from app.utils.cache import (
+    logger,
+    refresh_events_periodically,
+    reload_cached_events,
+)
 from starlette.responses import FileResponse
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import textwrap
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Precarga de eventos antes de aceptar peticiones
+    try:
+        await reload_cached_events()
+    except Exception:
+        # No impedimos el arranque: get_cached_events() reintentará la carga
+        logger.exception("No se pudo precargar la caché de eventos")
+    refresh_task = asyncio.create_task(refresh_events_periodically())
+    yield
+    refresh_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await refresh_task
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Comic Calendar API",
     description="API para gestionar eventos de cómics. Permite listar, buscar y actualizar eventos.",
     version="1.0.0",

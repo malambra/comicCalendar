@@ -5,9 +5,17 @@ from app.models.events import Event
 
 madrid_tz = pytz.timezone("Europe/Madrid")
 
+EVENTS_FILE = "events.json"
+
 
 async def load_events():
-    with open("events.json", "r") as file:
+    return load_events_sync()
+
+
+def load_events_sync():
+    """Lee y valida events.json. Es bloqueante: desde código async usar
+    load_events() o ejecutarla en un hilo con asyncio.to_thread()."""
+    with open(EVENTS_FILE, "r") as file:
         events_data = json.load(file)
         events = []
         for event_data in events_data:
@@ -20,5 +28,5 @@ async def load_events():
 
 
 async def save_events(events):
-    with open("events.json", "w") as f:
+    with open(EVENTS_FILE, "w") as f:
         json.dump([event.dict() for event in events], f, ensure_ascii=False, indent=4)
