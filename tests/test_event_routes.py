@@ -88,3 +88,48 @@ def test_search_overlapping_dates(events, monkeypatch, bounds, status):
     assert response.status_code == status
     if status == 200:
         assert [row["id"] for row in response.json()["events"]] == [event.id]
+
+
+@pytest.mark.parametrize("route", ["/v1/events/export", "/static-events"])
+@pytest.mark.parametrize("encoding", ["gzip", "identity"])
+def test_export_revalidates_catalog(route, encoding, tmp_path, monkeypatch):
+    catalog = tmp_path / "events.json"
+    body = json.dumps([{"id": 1, "description": "a" * 1200}]).encode()
+    catalog.write_bytes(body)
+    monkeypatch.setattr(event_routes, "EVENTS_FILE", catalog)
+
+    headers = {"Accept-Encoding": encoding}
+    first = client.get(route, headers=headers)
+    assert first.status_code == 200
+    assert first.content == body
+    assert first.headers["content-type"] == "application/json"
+    assert first.headers["cache-control"] == "public, no-cache"
+    assert first.headers.get("content-encoding", "identity") == encoding
+    assert "accept-encoding" in first.headers["vary"].lower()
+    etag = first.headers["etag"]
+    assert etag.startswith("W/")
+
+    headers["If-None-Match"] = f'"previous,version", {etag}'
+    cached = client.get(route, headers=headers)
+    assert cached.status_code == 304
+    assert cached.content == b""
+    assert cached.headers["etag"] == etag
+    assert cached.headers["cache-control"] == first.headers["cache-control"]
+
+    metadata = catalog.stat()
+    updated_body = body.replace(b"a" * 1200, b"b" * 1200)
+    catalog.write_bytes(updated_body)
+    os.utime(catalog, ns=(metadata.st_atime_ns, metadata.st_mtime_ns + 1_000_000_000))
+
+    updated = client.get(route, headers=headers)
+    assert updated.status_code == 200
+    assert updated.content == updated_body
+    assert updated.headers["etag"] != etag
+
+
+def test_export_is_documented():
+    paths = client.get("/openapi.json").json()["paths"]
+    responses = paths["/v1/events/export"]["get"]["responses"]
+    assert "application/json" in responses["200"]["content"]
+    assert "304" in responses
+    assert "/static-events" not in paths
