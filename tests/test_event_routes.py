@@ -3,6 +3,8 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
+from app.models.events import Event
+from app.routes.v1 import event_routes
 
 client = TestClient(app)
 
@@ -53,3 +55,36 @@ def test_read_event_not_found():
     assert response.status_code == 404
     data = response.json()
     assert data["detail"] == "Event not found"
+
+
+@pytest.mark.parametrize(
+    ("bounds", "status"),
+    [
+        ({"start_date": "2026-12-05", "end_date": "2026-12-05"}, 200),
+        ({"start_date": "2026-12-06", "end_date": "2026-12-06"}, 200),
+        ({"start_date": "2026-12-07", "end_date": "2026-12-07"}, 404),
+        ({"start_date": "2026-12-05"}, 200),
+        ({"end_date": "2026-12-05"}, 200),
+        ({"start_date": "2026-12-06", "end_date": "2026-12-04"}, 404),
+    ],
+)
+def test_search_overlapping_dates(events, monkeypatch, bounds, status):
+    event = Event(
+        **{
+            **events[0],
+            "start_date": "2026-12-04 00:00:00",
+            "end_date": "2026-12-06 23:59:59",
+            "create_date": "2026-12-04 00:00:00",
+            "update_date": "2026-12-04 00:00:00",
+        }
+    )
+
+    async def get_events():
+        return [event]
+
+    monkeypatch.setattr(event_routes, "get_cached_events", get_events)
+    response = client.get("/v1/events/search/", params=bounds)
+
+    assert response.status_code == status
+    if status == 200:
+        assert [row["id"] for row in response.json()["events"]] == [event.id]
