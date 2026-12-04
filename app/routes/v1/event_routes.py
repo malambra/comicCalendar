@@ -100,7 +100,9 @@ async def search_events(
         ]
     # --- Filtrar por rango de fechas ---
     if start_date or end_date:
-        range_start = datetime.fromisoformat(start_date).date() if start_date else date.min
+        range_start = (
+            datetime.fromisoformat(start_date).date() if start_date else date.min
+        )
         range_end = datetime.fromisoformat(end_date).date() if end_date else date.max
         filtered_events = [
             event
