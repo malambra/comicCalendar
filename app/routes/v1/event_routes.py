@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
-from datetime import datetime
+from datetime import date, datetime
 from app.models.events import Event, EventListResponse
 from app.utils.cache import get_cached_events  # Importar desde cache.py
 from unidecode import unidecode
@@ -100,37 +100,16 @@ async def search_events(
         ]
     # --- Filtrar por rango de fechas ---
     if start_date or end_date:
-        if not start_date or not end_date:
-            # Calcular las fechas mínimas y máximas de los eventos disponibles en caso de no recibir start_date o end_date
-            event_dates = [
-                datetime.fromisoformat(event.start_date).date() for event in events
-            ] + [datetime.fromisoformat(event.end_date).date() for event in events]
-            min_date = min(event_dates)
-            max_date = max(event_dates)
-
-        if not start_date:
-            start_date_dt = min_date
-            print(start_date_dt)
-        else:
-            start_date_dt = datetime.fromisoformat(start_date).date()
-            print(start_date_dt)
-
-        if not end_date:
-            end_date_dt = max_date
-            print(end_date_dt)
-        else:
-            end_date_dt = datetime.fromisoformat(end_date).date()
-            print(end_date_dt)
-
+        range_start = (
+            datetime.fromisoformat(start_date).date() if start_date else date.min
+        )
+        range_end = datetime.fromisoformat(end_date).date() if end_date else date.max
         filtered_events = [
             event
             for event in filtered_events
-            if start_date_dt
-            <= datetime.fromisoformat(event.start_date).date()
-            <= end_date_dt
-            or start_date_dt
-            <= datetime.fromisoformat(event.end_date).date()
-            <= end_date_dt
+            if range_start <= range_end
+            and datetime.fromisoformat(event.start_date).date() <= range_end
+            and datetime.fromisoformat(event.end_date).date() >= range_start
         ]
 
     # --- Filtrar por otros campos ---
