@@ -74,10 +74,18 @@ async def favicon():
     return FileResponse("app/static/FAVICON.png")
 
 
-# Ruta para servir un solo fichero estático
-@app.get("/static-events", include_in_schema=False)
-async def static_file():
-    return FileResponse("events.json")
+# Implementación original de /static-events antes de usar el endpoint de exportación.
+# @app.get("/static-events", include_in_schema=False)
+# async def static_file():
+#     return FileResponse("events.json")
+
+# Alias para los clientes que usan la URL anterior.
+app.add_api_route(
+    "/static-events",
+    event_routes_v1.export_events,
+    methods=["GET"],
+    include_in_schema=False,
+)
 
 
 @app.get("/", include_in_schema=False, response_class=HTMLResponse)

@@ -1,9 +1,15 @@
-from fastapi import APIRouter, HTTPException, Query
+import os
+import re
 from datetime import date, datetime
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse, Response
+from starlette.concurrency import run_in_threadpool
+from unidecode import unidecode
+
 from app.models.events import Event, EventListResponse
 from app.utils.cache import get_cached_events  # Importar desde cache.py
-from unidecode import unidecode
-import os
+from app.utils.file_operations import EVENTS_FILE
 
 router = APIRouter(prefix="/v1")
 if os.path.exists("/code/events.json"):
@@ -49,6 +55,37 @@ async def read_events(
         "last_updated": last_updated,
         "events": sorted_events[offset : offset + limit],
     }
+
+
+@router.get(
+    "/events/export",
+    response_class=FileResponse,
+    description="Descarga el catálogo completo de eventos en JSON.",
+    responses={
+        200: {"content": {"application/json": {}}},
+        304: {"description": "El catálogo no ha cambiado"},
+    },
+)
+async def export_events(request: Request) -> Response:
+    metadata = await run_in_threadpool(os.stat, EVENTS_FILE)
+    version = f'"{metadata.st_mtime_ns:x}-{metadata.st_size:x}"'
+    headers = {
+        "Cache-Control": "public, no-cache",
+        "ETag": f"W/{version}",
+        "Vary": "Accept-Encoding",
+    }
+
+    condition = ",".join(request.headers.getlist("if-none-match")).strip()
+    tags = re.findall(r'(?:W/)?"[^"]*"', condition)
+    if condition == "*" or any(tag.removeprefix("W/") == version for tag in tags):
+        return Response(status_code=304, headers=headers)
+
+    return FileResponse(
+        EVENTS_FILE,
+        stat_result=metadata,
+        headers=headers,
+        media_type="application/json",
+    )
 
 
 @router.get(
