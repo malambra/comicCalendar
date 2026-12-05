@@ -24,7 +24,7 @@ Si quieres disfrutar de tus eventos sin complicarte, te sigiero que uses la web 
 La **API** se auto explica en su [documentación](https://api.comicplan.com/docs)
 
 Las funcionalidades más destacadas son:
-- Listado ordenado por fecha
+- Listado paginado ordenado por ID y búsqueda ordenada por fecha de inicio
 - Obtención de evento por **Id**
 - Consulta de eventos por cualquier combinación de los siguientes campos:
     - Provincia
@@ -33,6 +33,22 @@ Las funcionalidades más destacadas son:
     - Fecha ( YYYY-MM-DD )
     - Tipo ( Evento | Firma )
     - Titulo ( String contenido en el titulo )
+
+### Endpoints de la API
+
+| Método | Ruta | Qué devuelve | Autenticación |
+| --- | --- | --- | --- |
+| `GET` | `/v1/events/` | Una página del catálogo, ordenada por ID descendente. | Pública |
+| `GET` | `/v1/events/search/` | Una página de resultados con los filtros aplicados, ordenada por fecha de inicio descendente. | Pública |
+| `GET` | `/v1/events/{event_id}` | El detalle de un evento por ID. | Pública |
+| `GET` | `/v1/events/export` | El catálogo completo como array JSON, con revalidación por `ETag`. | Pública |
+| `POST` | `/v1/token` | Un token de acceso a partir de las credenciales del formulario. | Usuario y contraseña |
+| `GET` | `/v1/token/validate` | El usuario y la caducidad de un token válido. | Token Bearer |
+| `POST` | `/v1/events/` | El evento creado. | Token Bearer |
+| `PUT` | `/v1/events/{event_id}/` | El evento después de aplicar una edición parcial. | Token Bearer |
+| `DELETE` | `/v1/events/{event_id}` | `204 No Content` tras eliminar el evento. | Token Bearer |
+
+En las operaciones protegidas, envía `Authorization: Bearer <token>`. `GET /static-events` sigue disponible como alias de compatibilidad para la descarga completa. Los parámetros, cuerpos de petición y respuestas se detallan en [Swagger](https://api.comicplan.com/docs).
 
 ## QuickStart
 Para ejecutar el proyecto basta con:
@@ -303,8 +319,9 @@ Archivo JSON para almacenar los eventos.
 ### load_events
 Directorio para realizar la precarga inicial de datos.
 
-## tests
-Directorio con las coberturas de tests unitarios usando pytest.
+### tests/
+
+Pruebas unitarias, de componente y de integración. Consulta [cómo ejecutarlas y leer los resultados](#pruebas-con-pytest).
 
 ### requirements.txt
 Definición de dependencias.
@@ -346,17 +363,56 @@ En la respuesta debemos encontrar la cabecera:
 ```bash
 access-control-allow-origin: *
 ```
-## Tests - PyTests
-Para lanzar los tests definidos, debemos tener instaladas las siguientes dependencias:
+## Pruebas con pytest
+
+Las pruebas usan un catálogo, un `.htpasswd` y una clave JWT temporales. FastAPI se ejecuta dentro del proceso de pruebas, y las llamadas a Google Calendar y Telegram se simulan.
+
+### Ejecutar la suite
+
+Desde la raíz del repositorio, crea el entorno virtual con Python 3.11 si todavía no lo tienes.
+
 ```bash
- pip3.11 install pytest
- pip3.11 install python-jose
- pip3.11 install passlib
+python3.11 -m venv .venv
 ```
-Para la ejecución de los tests, lanzaremos **pytest**
+
+Activa el entorno, instala las dependencias y ejecuta la suite.
+
 ```bash
-PYTHONPATH=./ pytest
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r notify/requirements.txt pytest httpx
+python -m pytest -q -rx
 ```
+
+En las siguientes ejecuciones basta con activar el entorno y repetir `python -m pytest -q -rx`. Usa `deactivate` para salir del entorno virtual.
+
+Para listar los casos o ejecutar un fichero o un test concreto, usa el comando correspondiente.
+
+```bash
+python -m pytest --collect-only -q
+python -m pytest -v tests/test_ics_to_json.py
+python -m pytest -v tests/test_event_writes.py::test_authenticated_crud_is_visible_in_export
+```
+
+### Cobertura actual
+
+| Fichero | Casos | Qué comprueba |
+| --- | ---: | --- |
+| [`test_auth.py`](tests/test_auth.py) | 7 | Credenciales, contenido del JWT y caducidad del token. |
+| [`test_event_routes.py`](tests/test_event_routes.py) | 14 | Listado, detalle, búsqueda por rango, exportación con y sin gzip, revalidación por `ETag` y documentación OpenAPI. |
+| [`test_ics_to_json.py`](tests/test_ics_to_json.py) | 6 | Eventos de día completo, fin exclusivo, duración, cambio de hora y conversión a la zona de Madrid. |
+| [`test_event_writes.py`](tests/test_event_writes.py) | 7 | Altas concurrentes, creación, edición y borrado, permisos, fechas inválidas y conservación del catálogo ante un fallo de escritura. |
+| [`test_calendar_sync.py`](tests/test_calendar_sync.py) | 4 | Cambios de fecha y título por `UID`, conservación del `.ics` ante una descarga fallida y reintentos de lotes sin duplicados. |
+| [`test_notify.py`](tests/test_notify.py) | 1 | Reintento de un aviso de Telegram que falló, sin repetir envíos completados. |
+
+### Resultado esperado
+
+Con todas las dependencias instaladas, la suite recoge **39 casos**. El resumen incluye `31 passed, 8 xfailed`.
+
+- `passed` indica que el caso pasó.
+- `xfailed` indica que el caso se ejecutó y reprodujo un fallo conocido. `-rx` muestra el motivo de cada uno.
+- `failed` indica un fallo que requiere revisión. Como las marcas `xfail` son estrictas, pytest señala como `XPASS(strict)` un caso que empieza a pasar antes de retirar la marca.
+
+Si falta la dependencia `python-telegram-bot`, pytest omite el caso de Telegram y el resumen pasa a ser `31 passed, 1 skipped, 7 xfailed`.
 
 ## Contribuciones
 ¡Toda ayuda será buen recibida!, así que si quieres contribuir, hazlo lo mas ordenado posible. [guía](CONTRIBUTING.md)

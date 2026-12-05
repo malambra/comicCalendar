@@ -4,6 +4,10 @@ from app.utils.validate_data import validate_province_and_community
 from app.models.events import Event, EventMod
 from fastapi.security import OAuth2PasswordRequestForm
 from datetime import timedelta, datetime
+from typing import Annotated
+
+from pydantic import WithJsonSchema
+
 from app.models.users import Token, TokenData
 from app.auth.auth import (
     authenticate_user,
@@ -51,7 +55,11 @@ async def validate_token(token_data: TokenData = Depends(verify_token)):
     "/events/{event_id}/",
     response_model=Event,
     dependencies=[Depends(get_current_user)],
-    description="Update values of event. Auth is required.",
+    description=(
+        "Edita un evento existente. Envía solo los campos que quieras actualizar. "
+        "La API conserva los valores de los campos omitidos y renueva `update_date`. "
+        "Requiere un token Bearer."
+    ),
     tags=["auth"],
 )
 async def update_event(event_id: int, event_update: EventMod):
@@ -107,15 +115,27 @@ async def update_event(event_id: int, event_update: EventMod):
     return event
 
 
+_CREATE_EVENT_SCHEMA = Event.model_json_schema()
+_CREATE_EVENT_SCHEMA["title"] = "EventCreate"
+for _field in ("id", "create_date", "update_date"):
+    del _CREATE_EVENT_SCHEMA["properties"][_field]
+    _CREATE_EVENT_SCHEMA["required"].remove(_field)
+
+
 @router.post(
     "/events/",
     response_model=Event,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(get_current_user)],
-    description="Add new event. Auth is required.",
+    description=(
+        "Crea un evento con los campos obligatorios del esquema de entrada. "
+        "La API asigna `id`, `create_date` y `update_date`. Requiere un token Bearer."
+    ),
     tags=["auth"],
 )
-async def create_event(event: EventMod):
+async def create_event(
+    event: Annotated[EventMod, WithJsonSchema(_CREATE_EVENT_SCHEMA, mode="validation")],
+):
     # Validar la provincia y la comunidad
     if not validate_province_and_community(event.province, event.community):
         raise HTTPException(
