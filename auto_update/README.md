@@ -1,6 +1,6 @@
 # Importación automática
 
-Desde la raíz del repositorio, ejecuta el importador con las dependencias de `requirements.txt` instaladas.
+Desde la raíz del repositorio, ejecuta el importador con sus dependencias instaladas. Para preparar un entorno nuevo con el `requirements.txt` de la API, usa Python 3.11 o superior. Si el cron ya ejecuta el importador con Python 3.9, conserva sus dependencias instaladas al actualizar el contenedor de la API.
 
 ```bash
 python3 auto_update/new_events.py

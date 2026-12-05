@@ -122,7 +122,7 @@ Es recomendable crear un virtualEnv sobre el que trabajar.
 
 #### Crea venv
 ```bash
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 ```
 
 #### Carga venv
@@ -367,10 +367,10 @@ Las pruebas usan un catálogo, un `.htpasswd` y una clave JWT temporales. FastAP
 
 ### Ejecutar la suite
 
-Desde la raíz del repositorio, crea el entorno virtual con Python 3.11 si todavía no lo tienes.
+Desde la raíz del repositorio, crea el entorno virtual con Python 3.12 si todavía no lo tienes.
 
 ```bash
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 ```
 
 Activa el entorno, instala las dependencias y ejecuta la suite.

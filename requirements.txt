@@ -1,6 +1,7 @@
-fastapi==0.111.1
-uvicorn==0.30.3
-pydantic==2.8.2
+fastapi==0.165.2
+uvicorn[standard]==0.30.3
+pydantic==2.14.4
+python-multipart==0.0.34
 passlib==1.7.4
 python-jose==3.3.0
 icalendar==5.0.13

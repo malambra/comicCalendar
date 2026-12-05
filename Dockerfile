@@ -1,5 +1,5 @@
 # Usar la imagen base oficial de Python en su versión slim
-FROM python:3.9-slim
+FROM python:3.12.16-slim
 
 # Establecer el directorio de trabajo
 WORKDIR /code
