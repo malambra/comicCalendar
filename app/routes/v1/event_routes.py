@@ -57,13 +57,47 @@ async def read_events(
     }
 
 
+_EXPORT_ETAG_HEADER = {
+    "ETag": {
+        "description": "Identificador de la versión del catálogo.",
+        "schema": {"type": "string"},
+    }
+}
+
+
 @router.get(
     "/events/export",
     response_class=FileResponse,
-    description="Descarga el catálogo completo de eventos en JSON.",
+    description=(
+        "Descarga el catálogo completo como un array JSON de eventos, sin paginación. "
+        "Envía el `ETag` de la descarga anterior en `If-None-Match` "
+        "para obtener un `304` sin cuerpo si el catálogo sigue igual."
+    ),
     responses={
-        200: {"content": {"application/json": {}}},
-        304: {"description": "El catálogo no ha cambiado"},
+        200: {
+            "description": "Catálogo completo de eventos.",
+            "content": {
+                "application/json": {
+                    "schema": {"type": "array", "items": {"type": "object"}}
+                }
+            },
+            "headers": _EXPORT_ETAG_HEADER,
+        },
+        304: {
+            "description": "El catálogo conserva la misma versión. Respuesta sin cuerpo.",
+            "headers": _EXPORT_ETAG_HEADER,
+        },
+    },
+    openapi_extra={
+        "parameters": [
+            {
+                "name": "If-None-Match",
+                "in": "header",
+                "required": False,
+                "description": "ETag recibido en una descarga anterior.",
+                "schema": {"type": "string"},
+            }
+        ]
     },
 )
 async def export_events(request: Request) -> Response:
@@ -105,7 +139,13 @@ async def read_event(event_id: int):
 @router.get(
     "/events/search/",
     response_model=EventListResponse,
-    description="Search events by date and/or province. If no params are provided, the current month is used.",
+    description=(
+        "Devuelve una página de eventos ordenados por fecha de inicio descendente. "
+        "Al omitir los filtros, la búsqueda abarca todo el catálogo. "
+        "El rango de fechas incluye los eventos que se solapan con él, "
+        "incluidos los días de inicio y fin indicados."
+    ),
+    responses={404: {"description": "La búsqueda no tiene coincidencias."}},
     tags=["events"],
 )
 async def search_events(

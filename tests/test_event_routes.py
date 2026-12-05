@@ -1,29 +1,10 @@
 import json
 import os
+
 import pytest
-from fastapi.testclient import TestClient
-from app.main import app
-from app.models.events import Event
-from app.routes.v1 import event_routes
 
-client = TestClient(app)
 
-@pytest.fixture
-def events_file_path():
-    return os.path.join(os.path.dirname(__file__), 'events.json')
-
-@pytest.fixture
-def events(events_file_path):
-    with open(events_file_path, 'r') as file:
-        return json.load(file)
-
-@pytest.fixture(autouse=True)
-def mock_read_events(monkeypatch, events):
-    async def mock_read_events(limit: int = 20, offset: int = 0):
-        return {"total": len(events), "events": events}
-    monkeypatch.setattr("app.routes.v1.event_routes.read_events", mock_read_events)
-
-def test_read_events(events):
+def test_read_events(client, events):
     response = client.get("/v1/events/")
     assert response.status_code == 200
     data = response.json()
@@ -31,9 +12,12 @@ def test_read_events(events):
     assert len(data["events"]) == len(events)
     event_ids = [event["id"] for event in events]
     response_event_ids = [event["id"] for event in data["events"]]
-    assert set(event_ids) == set(response_event_ids)  # Verifica que los eventos estén presentes
+    assert set(event_ids) == set(
+        response_event_ids
+    )  # Verifica que los eventos estén presentes
 
-def test_read_event(events):
+
+def test_read_event(client, events):
     event_id = 1
     response = client.get(f"/v1/events/{event_id}")
     assert response.status_code == 200
@@ -49,7 +33,8 @@ def test_read_event(events):
     assert data["province"] == events[0]["province"]
     assert data["community"] == events[0]["community"]
 
-def test_read_event_not_found():
+
+def test_read_event_not_found(client):
     event_id = 999
     response = client.get(f"/v1/events/{event_id}")
     assert response.status_code == 404
@@ -68,35 +53,19 @@ def test_read_event_not_found():
         ({"start_date": "2026-12-06", "end_date": "2026-12-04"}, 404),
     ],
 )
-def test_search_overlapping_dates(events, monkeypatch, bounds, status):
-    event = Event(
-        **{
-            **events[0],
-            "start_date": "2026-12-04 00:00:00",
-            "end_date": "2026-12-06 23:59:59",
-            "create_date": "2026-12-04 00:00:00",
-            "update_date": "2026-12-04 00:00:00",
-        }
-    )
-
-    async def get_events():
-        return [event]
-
-    monkeypatch.setattr(event_routes, "get_cached_events", get_events)
+def test_search_overlapping_dates(client, events, bounds, status):
     response = client.get("/v1/events/search/", params=bounds)
 
     assert response.status_code == status
     if status == 200:
-        assert [row["id"] for row in response.json()["events"]] == [event.id]
+        assert [row["id"] for row in response.json()["events"]] == [events[0]["id"]]
 
 
 @pytest.mark.parametrize("route", ["/v1/events/export", "/static-events"])
 @pytest.mark.parametrize("encoding", ["gzip", "identity"])
-def test_export_revalidates_catalog(route, encoding, tmp_path, monkeypatch):
-    catalog = tmp_path / "events.json"
-    body = json.dumps([{"id": 1, "description": "a" * 1200}]).encode()
+def test_export_revalidates_catalog(client, route, encoding, catalog, events):
+    body = json.dumps([{**events[0], "description": "a" * 1200}]).encode()
     catalog.write_bytes(body)
-    monkeypatch.setattr(event_routes, "EVENTS_FILE", catalog)
 
     headers = {"Accept-Encoding": encoding}
     first = client.get(route, headers=headers)
@@ -127,7 +96,7 @@ def test_export_revalidates_catalog(route, encoding, tmp_path, monkeypatch):
     assert updated.headers["etag"] != etag
 
 
-def test_export_is_documented():
+def test_export_is_documented(client):
     paths = client.get("/openapi.json").json()["paths"]
     responses = paths["/v1/events/export"]["get"]["responses"]
     assert "application/json" in responses["200"]["content"]
