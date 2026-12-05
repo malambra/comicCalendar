@@ -1,14 +1,12 @@
-from fastapi import APIRouter, HTTPException, status, Depends
-from app.utils.file_operations import load_events, save_events
-from app.utils.validate_data import validate_province_and_community
-from app.models.events import Event, EventMod
-from fastapi.security import OAuth2PasswordRequestForm
-from datetime import timedelta, datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
+import pytz
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import WithJsonSchema
+from starlette.concurrency import run_in_threadpool
 
-from app.models.users import Token, TokenData
 from app.auth.auth import (
     authenticate_user,
     create_access_token,
@@ -16,8 +14,11 @@ from app.auth.auth import (
     verify_token,
     ACCESS_TOKEN_EXPIRE_MINUTES,
 )
-from app.utils.cache import reload_cached_events  # Importar desde cache.py
-import pytz
+from app.models.events import Event, EventMod
+from app.models.users import Token, TokenData
+from app.utils.cache import logger, reload_cached_events
+from app.utils.file_operations import catalog_lock, load_events_sync, save_events
+from app.utils.validate_data import validate_province_and_community
 
 router = APIRouter(prefix="/v1")
 
@@ -51,9 +52,48 @@ async def validate_token(token_data: TokenData = Depends(verify_token)):
     }
 
 
+async def write_catalog(operation, *args):
+    try:
+        return await run_in_threadpool(operation, *args)
+    except OSError as error:
+        logger.exception("Error al guardar el catálogo")
+        raise HTTPException(
+            status_code=500, detail="Error al guardar el catálogo"
+        ) from error
+
+
+async def refresh_catalog():
+    try:
+        await reload_cached_events()
+    except Exception:
+        logger.exception("El catálogo se guardó, pero la caché se recargará más tarde")
+
+
+def update_catalog_event(event_id, event_update):
+    with catalog_lock():
+        events = load_events_sync()
+        for index, event in enumerate(events):
+            if event.id == event_id:
+                break
+        else:
+            raise HTTPException(status_code=404, detail="Event not found")
+
+        changes = event_update.model_dump(
+            exclude_none=True, exclude={"create_date", "update_date", "source_key"}
+        )
+        if "province" in changes and "community" in changes:
+            validate_location(event_update)
+        changes["update_date"] = datetime.now(madrid_tz).strftime("%Y-%m-%d %H:%M:%S")
+        updated = event.model_copy(update=changes)
+        events[index] = updated
+        save_events(events)
+        return updated
+
+
 @router.put(
     "/events/{event_id}/",
     response_model=Event,
+    response_model_exclude_none=True,
     dependencies=[Depends(get_current_user)],
     description=(
         "Edita un evento existente. Envía solo los campos que quieras actualizar. "
@@ -63,55 +103,8 @@ async def validate_token(token_data: TokenData = Depends(verify_token)):
     tags=["auth"],
 )
 async def update_event(event_id: int, event_update: EventMod):
-    events = await load_events()
-    event_index = None
-    for index, event in enumerate(events):
-        if event.id == event_id:
-            event_index = index
-            break
-    if event_index is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    event = events[event_index]
-
-    # Validar la provincia y la comunidad (si se actualizan)
-    if event_update.province is not None and event_update.community is not None:
-        if not validate_province_and_community(
-            event_update.province, event_update.community
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="La provincia no pertenece a la comunidad autónoma proporcionada.",
-            )
-
-    if event_update.summary is not None:
-        event.summary = event_update.summary
-    if event_update.start_date is not None:
-        event.start_date = event_update.start_date
-    if event_update.end_date is not None:
-        event.end_date = event_update.end_date
-    if event_update.description is not None:
-        event.description = event_update.description
-    if event_update.province is not None:
-        event.province = event_update.province
-    if event_update.community is not None:
-        event.community = event_update.community
-    if event_update.city is not None:
-        event.city = event_update.city
-    if event_update.type is not None:
-        event.type = event_update.type
-    if event_update.address is not None:
-        event.address = event_update.address
-    now_utc = datetime.now(pytz.utc)
-    now_madrid = now_utc.astimezone(madrid_tz)
-    event.update_date = now_madrid.strftime("%Y-%m-%d %H:%M:%S")
-    events[event_index] = event
-    try:
-        await save_events(events)
-        await reload_cached_events()  # Recargar los eventos en caché
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Error al escribir en el archivo: {e}"
-        )
+    event = await write_catalog(update_catalog_event, event_id, event_update)
+    await refresh_catalog()
     return event
 
 
@@ -122,46 +115,68 @@ for _field in ("id", "create_date", "update_date"):
     _CREATE_EVENT_SCHEMA["required"].remove(_field)
 
 
-@router.post(
-    "/events/",
-    response_model=Event,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(get_current_user)],
-    description=(
-        "Crea un evento con los campos obligatorios del esquema de entrada. "
-        "La API asigna `id`, `create_date` y `update_date`. Requiere un token Bearer."
-    ),
-    tags=["auth"],
-)
-async def create_event(
-    event: Annotated[EventMod, WithJsonSchema(_CREATE_EVENT_SCHEMA, mode="validation")],
-):
-    # Validar la provincia y la comunidad
+def validate_location(event):
     if not validate_province_and_community(event.province, event.community):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="La provincia no pertenece a la comunidad autónoma proporcionada.",
         )
-    events = await load_events()
-    new_event_id = max((event.id for event in events), default=0) + 1
 
-    event_data = event.dict()
-    now_utc = datetime.now(pytz.utc)
-    now_madrid = now_utc.astimezone(madrid_tz)
-    event_data["create_date"] = now_madrid.strftime("%Y-%m-%d %H:%M:%S")
-    event_data["update_date"] = now_madrid.strftime("%Y-%m-%d %H:%M:%S")
-    new_event = Event(id=new_event_id, **event_data)
-    events.append(new_event)
-    try:
-        await save_events(events)
-        await reload_cached_events()  # Recargar los eventos en caché
-    except Exception as e:
-        print(f"Error al escribir en el archivo: {e}")
-        events.remove(new_event)
-        raise HTTPException(
-            status_code=500, detail=f"Error al escribir en el archivo: {e}"
-        )
-    return new_event
+
+def insert_catalog_event(event):
+    with catalog_lock():
+        events = load_events_sync()
+        if event.source_key is not None:
+            for existing in events:
+                if existing.source_key == event.source_key:
+                    return existing, False
+
+        validate_location(event)
+        new_event_id = max((existing.id for existing in events), default=0) + 1
+        now = datetime.now(madrid_tz).strftime("%Y-%m-%d %H:%M:%S")
+        event_data = event.model_dump()
+        event_data.update(create_date=now, update_date=now)
+        created = Event(id=new_event_id, **event_data)
+        events.append(created)
+        save_events(events)
+        return created, True
+
+
+@router.post(
+    "/events/",
+    response_model=Event,
+    response_model_exclude_none=True,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(get_current_user)],
+    description=(
+        "Crea un evento con los campos obligatorios del esquema de entrada. "
+        "La API asigna `id`, `create_date` y `update_date`. Si se repite una "
+        "`source_key`, devuelve el evento existente. Requiere un token Bearer."
+    ),
+    responses={200: {"model": Event, "description": "La clave de origen ya existe."}},
+    tags=["auth"],
+)
+async def create_event(
+    event: Annotated[EventMod, WithJsonSchema(_CREATE_EVENT_SCHEMA, mode="validation")],
+    response: Response,
+):
+    stored, created = await write_catalog(insert_catalog_event, event)
+    if created:
+        await refresh_catalog()
+    else:
+        response.status_code = status.HTTP_200_OK
+    return stored
+
+
+def delete_catalog_event(event_id):
+    with catalog_lock():
+        events = load_events_sync()
+        for index, event in enumerate(events):
+            if event.id == event_id:
+                del events[index]
+                save_events(events)
+                return
+        raise HTTPException(status_code=404, detail="Evento no encontrado")
 
 
 @router.delete(
@@ -172,21 +187,5 @@ async def create_event(
     tags=["auth"],
 )
 async def delete_event(event_id: int):
-    events = await load_events()
-    event_index = next(
-        (index for index, event in enumerate(events) if event.id == event_id), None
-    )
-
-    if event_index is None:
-        raise HTTPException(status_code=404, detail="Evento no encontrado")
-
-    del events[event_index]
-
-    try:
-        await save_events(events)
-        await reload_cached_events()  # Recargar los eventos en caché
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Error al escribir en el archivo: {e}"
-        )
-    return {"message": "Evento eliminado con éxito"}
+    await write_catalog(delete_catalog_event, event_id)
+    await refresh_catalog()

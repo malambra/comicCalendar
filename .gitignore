@@ -167,7 +167,15 @@ cython_debug/
 **/discrepant_events.json
 **/discrepant_events_dates.json
 **/events_to_add.json
+/auto_update/pending.ics
+/auto_update/pending.json
+/auto_update/.import.lock
+/auto_update/.basic.ics.*
+/auto_update/.pending.ics.*
+/auto_update/.pending.json.*
 **/events.json
+**/.events.json.*
+**/events.json.lock
 **/user_preferences.json
 
 #Notify

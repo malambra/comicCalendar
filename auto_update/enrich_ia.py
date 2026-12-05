@@ -1,21 +1,50 @@
+import argparse
+import json
 import os
 import sys
-import json
-import openai
-import argparse
 import time
+from pathlib import Path
+
+import openai
 from dotenv import load_dotenv
 
-sys.path.append(os.path.abspath('../app/utils'))
-from validate_data import provinces
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.utils.atomic_files import atomic_write
+from app.utils.validate_data import provinces, validate_province_and_community
 
 
-# Cargar variables de entorno
-dotenv_path = os.path.join(os.path.dirname(__file__), '..', '.env')
-load_dotenv(dotenv_path)
+def request_json(messages, **options):
+    if not openai.api_key:
+        load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+        openai.api_key = os.getenv("OPENAI_API_KEY")
 
-# Configura la API OpenAI
-openai.api_key = os.getenv("OPENAI_API_KEY")
+    for attempt in range(5):
+        try:
+            response = openai.ChatCompletion.create(
+                model="gpt-6-luna",
+                messages=messages,
+                response_format={"type": "json_object"},
+                reasoning_effort="none",
+                request_timeout=30,
+                **options,
+            )
+        except openai.error.RateLimitError as error:
+            if error.code == "insufficient_quota" or attempt == 4:
+                raise
+            delay = 2**attempt
+            print(
+                f"Límite temporal al enriquecer. Reintento en {delay} segundos.",
+                flush=True,
+            )
+            time.sleep(delay)
+        else:
+            result = json.loads(response["choices"][0]["message"]["content"])
+            if not isinstance(result, dict):
+                raise ValueError("El enriquecimiento debe devolver un objeto JSON")
+            return result
+
 
 def get_type(description):
     messages = [
@@ -43,37 +72,19 @@ def get_type(description):
                 "7. **Club de lectura**: Actividad donde un grupo de personas, con o sin moderación, se reúne para leer y/o discutir cómics.\n"
                 "8. **Otros**: Cualquier evento que no encaje claramente en las categorías anteriores.\n\n"
                 "Devuelve únicamente un JSON con el formato:\n"
-                "{ \"type\": \"<categoría>\" }\n\n"
+                '{ "type": "<categoría>" }\n\n'
                 "Descripción del evento:\n"
                 f"{description}"
             ),
         },
     ]
 
-    retries = 5
-    for i in range(retries):
-        try:
-            response = openai.ChatCompletion.create(
-                #DEPRECATED#model="gpt-3.5-turbo",
-                model="gpt-6-luna",
-                messages=messages,
-                response_format={"type": "json_object"},
-                max_completion_tokens=60,
-                temperature=0.2,
-                reasoning_effort="none",
-            )
-            resultado = response['choices'][0]['message']['content'].strip()
-            print(f"Respuesta de la API (get_type): {resultado}")  # Mensaje de depuración
-            try:
-                event_type_info = json.loads(resultado)
-                return event_type_info.get('type', 'Desconocido')
-            except json.JSONDecodeError as e:
-                print(f"Error decodificando JSON: {e}")
-                return 'Desconocido'
-        except openai.error.RateLimitError as e:
-            print(f"Rate limit alcanzado: {e}. Reintentando en {2 ** i} segundos...")
-            time.sleep(2 ** i)
-    return 'Desconocido'
+    result = request_json(messages, max_completion_tokens=60, temperature=0.2)
+    event_type = result.get("type")
+    if not isinstance(event_type, str) or not event_type.strip():
+        raise ValueError("El enriquecimiento no devolvió un tipo de evento válido")
+    return event_type
+
 
 def get_location_info(address):
     # Convertir la lista de provincias y comunidades a un formato JSON
@@ -81,81 +92,59 @@ def get_location_info(address):
 
     messages = [
         {"role": "system", "content": "You are a helpful assistant."},
-        {"role": "user", "content": f"Determina la provincia, comunidad y ciudad del siguiente evento basado en su descripción:\n\n{address}\n\nUsa la siguiente lista de provincias y comunidades:\n\n{provinces_json}\n\nProporciona el resultado en el formato JSON con los campos 'province', 'community' y 'city'."}
+        {
+            "role": "user",
+            "content": f"Determina la provincia, comunidad y ciudad del siguiente evento basado en su descripción:\n\n{address}\n\nUsa la siguiente lista de provincias y comunidades:\n\n{provinces_json}\n\nProporciona el resultado en el formato JSON con los campos 'province', 'community' y 'city'.",
+        },
     ]
 
-    retries = 5
-    for i in range(retries):
-        try:
-            response = openai.ChatCompletion.create(
-                #DEPRECATED#model="gpt-3.5-turbo",
-                model="gpt-6-luna",
-                messages=messages,
-                response_format={"type": "json_object"},
-                max_completion_tokens=100,
-                reasoning_effort="none",
-            )
-            resultado = response['choices'][0]['message']['content'].strip()
-            print(f"Respuesta de la API (get_location_info): {resultado}")  # Mensaje de depuración
-            try:
-                location_info = json.loads(resultado)
-                return {
-                    'province': location_info.get('province', 'Desconocida'),
-                    'community': location_info.get('community', 'Desconocida'),
-                    'city': location_info.get('city', 'Desconocida')
-                }
-            except json.JSONDecodeError as e:
-                print(f"Error decodificando JSON: {e}")
-                return {'province': 'Desconocida', 'community': 'Desconocida', 'city': 'Desconocida'}
-        except openai.error.RateLimitError as e:
-            print(f"Rate limit alcanzado: {e}. Reintentando en {2 ** i} segundos...")
-            time.sleep(2 ** i)
-    return {'province': 'Desconocida', 'community': 'Desconocida', 'city': 'Desconocida'}
+    result = request_json(messages, max_completion_tokens=100)
+    location = {field: result.get(field) for field in ("province", "community", "city")}
+    if not all(isinstance(value, str) and value.strip() for value in location.values()):
+        raise ValueError("El enriquecimiento devolvió una ubicación incompleta")
+    if not validate_province_and_community(location["province"], location["community"]):
+        raise ValueError(
+            "El enriquecimiento devolvió una provincia y comunidad incompatibles"
+        )
+    return location
 
-def add_location_info(events):
-    for event in events:
-        location_info = get_location_info(event['address'])
-        event.update(location_info)
-    return events
+
+def enrich_event(event):
+    return {
+        **event,
+        "type": get_type(event.get("description", "")),
+        **get_location_info(event.get("address", "")),
+    }
+
 
 def enrich_events(input_file_path, output_file_path):
-    if not os.path.exists(input_file_path):
-        print(f"El archivo {input_file_path} no existe.")
-        return
+    with open(input_file_path, encoding="utf-8") as file:
+        events = json.load(file)
 
-    if os.stat(input_file_path).st_size == 0:
-        print(f"El archivo {input_file_path} está vacío.")
-        return
+    enriched = [enrich_event(event) for event in events]
+    with atomic_write(output_file_path) as file:
+        json.dump(enriched, file, ensure_ascii=False, indent=4)
 
-    with open(input_file_path, 'r') as file:
-        try:
-            events = json.load(file)
-            print(f"Archivo JSON cargado correctamente: {events}")
-        except json.JSONDecodeError as e:
-            print(f"Error decodificando JSON: {e}")
-            return
-
-    for event in events:
-        description = event.get('description', '')
-        address = event.get('address', '')
-        event['type'] = get_type(description)
-        location_info = get_location_info(address)
-        event.update(location_info)
-
-    with open(output_file_path, 'w') as file:
-        json.dump(events, file, ensure_ascii=False, indent=4)
-        print(f"Archivo JSON enriquecido guardado en {output_file_path}")
 
 def main():
-    parser = argparse.ArgumentParser(description='Procesa un archivo JSON y genera un archivo JSON con información enriquecida.')
-    parser.add_argument('input_json', type=str, help='El archivo JSON de entrada a procesar')
-    parser.add_argument('output_json', type=str, help='El archivo JSON de salida con la información enriquecida')
+    parser = argparse.ArgumentParser(
+        description="Procesa un archivo JSON y genera un archivo JSON con información enriquecida."
+    )
+    parser.add_argument(
+        "input_json", type=str, help="El archivo JSON de entrada a procesar"
+    )
+    parser.add_argument(
+        "output_json",
+        type=str,
+        help="El archivo JSON de salida con la información enriquecida",
+    )
     args = parser.parse_args()
 
     input_file_path = args.input_json
     output_file_path = args.output_json
 
     enrich_events(input_file_path, output_file_path)
+
 
 if __name__ == "__main__":
     main()

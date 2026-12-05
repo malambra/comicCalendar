@@ -1,126 +1,257 @@
 import json
-from contextlib import suppress
 from datetime import date
-from subprocess import CompletedProcess
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import openai
 import pytest
 import requests
 from icalendar import Calendar, Event
 
-from auto_update import new_events
+from auto_update import enrich_ia, new_events
 
 
-def make_calendar(title, start_date):
+def make_event(uid, title, start=date(2026, 12, 4), recurrence=None):
     event = Event()
-    event.add("uid", "test-calendar-uid")
+    event.add("uid", uid)
     event.add("summary", title)
-    event.add("dtstart", start_date)
+    event.add("dtstart", start)
+    if recurrence is not None:
+        event.add("recurrence-id", recurrence)
+    return event
+
+
+def make_calendar(*events):
     calendar = Calendar()
-    calendar.add_component(event)
-    return calendar
+    calendar.add("version", "2.0")
+    calendar.add("prodid", "-//ComicPlan//Tests//ES")
+    for event in events:
+        calendar.add_component(event)
+    return calendar.to_ical()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="El comparador ignora cambios de fecha y duplica los cambios de título",
-)
+@pytest.fixture
+def local_api(client, monkeypatch):
+    monkeypatch.setattr(new_events, "get_server_url", lambda: "http://testserver/v1")
+    monkeypatch.setenv("USER_API", "admin")
+    monkeypatch.setenv("PASSWORD_API", "password")
+    api = SimpleNamespace(uploads=[], fail=None)
+
+    class LocalSession:
+        def __enter__(self):
+            self.headers = {}
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def post(self, url, *, timeout, **kwargs):
+            upload = kwargs.get("json")
+            if upload is not None:
+                api.uploads.append(upload["summary"])
+                if api.fail == (upload["summary"], "rejected"):
+                    api.fail = None
+                    unavailable = requests.Response()
+                    unavailable.status_code = 503
+                    return unavailable
+            response = client.post(url, headers=self.headers, **kwargs)
+            if upload is not None and api.fail == (upload["summary"], "lost-response"):
+                assert response.status_code == 201
+                api.fail = None
+                raise requests.ReadTimeout("Respuesta perdida tras guardar el alta")
+            return response
+
+    monkeypatch.setattr(new_events, "requests", SimpleNamespace(Session=LocalSession))
+    return api
+
+
 @pytest.mark.parametrize(
-    ("title", "start_date"),
-    [("Evento de prueba", date(2026, 12, 5)), ("Título editado", date(2026, 12, 4))],
-    ids=["changed-date", "changed-title"],
+    "updated",
+    [
+        make_event("same-uid", "Mismo título", date(2026, 12, 5)),
+        make_event("same-uid", "Título editado"),
+        None,
+    ],
+    ids=["changed-date", "changed-title", "removed"],
 )
-def test_import_detects_updates_by_uid(title, start_date):
-    previous = make_calendar("Evento de prueba", date(2026, 12, 4))
-    current = make_calendar(title, start_date)
-
-    changes = new_events.find_discrepant_events(previous, current)
-
-    assert len(changes) == 1
-    assert str(changes[0]["uid"]) == "test-calendar-uid"
-    assert str(changes[0]["summary"]) == title
-    assert changes[0].decoded("dtstart") == start_date
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="La rotación mueve basic.ics antes de confirmar la descarga",
-)
-def test_failed_calendar_download_preserves_snapshot(test_directory, monkeypatch):
+def test_existing_event_is_not_created_again(test_directory, monkeypatch, updated):
     snapshot = test_directory / "basic.ics"
-    original = make_calendar("Evento de prueba", date(2026, 12, 4)).to_ical()
+    snapshot.write_bytes(make_calendar(make_event("same-uid", "Mismo título")))
+    candidate = make_calendar(updated) if updated is not None else make_calendar()
+    monkeypatch.setattr(new_events, "download_calendar", lambda: candidate)
+    get_server_url = Mock(side_effect=AssertionError("No hay eventos nuevos"))
+    monkeypatch.setattr(new_events, "get_server_url", get_server_url)
+
+    new_events.main(test_directory)
+
+    get_server_url.assert_not_called()
+    assert snapshot.read_bytes() == candidate
+
+
+def test_recurrence_override_has_its_own_source_key():
+    calendar = make_calendar(
+        make_event("series", "Serie"),
+        make_event("series", "Instancia editada", recurrence=date(2026, 12, 5)),
+    )
+
+    assert len(new_events.calendar_events(calendar)) == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [(503, b"", requests.HTTPError), (200, b"<html>Error</html>", ValueError)],
+    ids=["http-error", "invalid-calendar"],
+)
+def test_failed_calendar_download_preserves_snapshot(
+    test_directory, monkeypatch, status, body, error
+):
+    snapshot = test_directory / "basic.ics"
+    original = make_calendar(make_event("existing", "Evento de prueba"))
     snapshot.write_bytes(original)
     unavailable = requests.Response()
-    unavailable.status_code = 503
+    unavailable.status_code = status
+    unavailable._content = body
     monkeypatch.setattr(
         new_events, "requests", SimpleNamespace(get=Mock(return_value=unavailable))
     )
-    run = Mock()
-    monkeypatch.setattr(new_events, "subprocess", SimpleNamespace(run=run))
+    send = Mock()
+    monkeypatch.setattr(new_events, "send_event", send)
 
-    with suppress(FileNotFoundError, requests.HTTPError):
-        new_events.main()
+    with pytest.raises(error):
+        new_events.main(test_directory)
 
-    run.assert_not_called()
-    assert snapshot.exists() and snapshot.read_bytes() == original
+    send.assert_not_called()
+    assert snapshot.read_bytes() == original
+    assert not (test_directory / "pending.ics").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Repetir un lote parcial vuelve a crear los eventos ya guardados",
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [("rejected", requests.HTTPError), ("lost-response", requests.ReadTimeout)],
+    ids=["api-rejected", "response-lost-after-commit"],
 )
 def test_import_retry_does_not_duplicate_events(
-    client, auth_headers, event_payload, test_directory, monkeypatch
+    client, local_api, test_directory, monkeypatch, event_payload, failure, error
 ):
-    from auto_update import add_events
-
-    batch = test_directory / "events_to_add.json"
-    batch.write_text(
-        json.dumps(
-            [
-                {**event_payload, "uid": "batch-a", "summary": "Importado A"},
-                {**event_payload, "uid": "batch-b", "summary": "Importado B"},
-            ]
-        ),
-        encoding="utf-8",
+    existing = make_event("existing", "Evento de prueba")
+    original = make_calendar(existing)
+    snapshot = test_directory / "basic.ics"
+    snapshot.write_bytes(original)
+    candidate = make_calendar(
+        existing,
+        make_event("batch-a", "Importado A"),
+        make_event("batch-b", "Importado B"),
     )
-    temporary_failure = True
+    download = Mock(return_value=candidate)
+    monkeypatch.setattr(new_events, "download_calendar", download)
 
-    def post_locally(command, **kwargs):
-        nonlocal temporary_failure
-        payload = json.loads(command[command.index("-d") + 1])
-        if payload["summary"] == "Importado B" and temporary_failure:
-            temporary_failure = False
-            return CompletedProcess(
-                command,
-                0,
-                stdout='{"detail": "Temporalmente no disponible"}',
-                stderr="HTTP 503",
-            )
-        response = client.post("/v1/events/", json=payload, headers=auth_headers)
-        return CompletedProcess(
-            command, 0, stdout=response.text, stderr=f"HTTP {response.status_code}"
-        )
+    def enrich(event):
+        return {**event_payload, "summary": event["summary"]}
 
-    monkeypatch.setattr(add_events, "get_access_token", lambda: "token-local")
-    monkeypatch.setattr(add_events, "subprocess", SimpleNamespace(run=post_locally))
+    enrichment = Mock(side_effect=enrich)
+    monkeypatch.setattr(new_events, "enrich_event", enrichment)
+    local_api.fail = ("Importado B", failure)
 
-    add_events.main(batch)
-    first_export = client.get("/v1/events/export").json()
-    assert [event["summary"] for event in first_export] == [
-        event_payload["summary"],
-        "Importado A",
-    ]
+    with pytest.raises(error):
+        new_events.main(test_directory)
 
-    add_events.main(batch)
-    export = client.get("/v1/events/export").json()
-    assert [
-        event["summary"] for event in export if event["summary"].startswith("Importado")
-    ] == [
+    assert snapshot.read_bytes() == original
+    assert (test_directory / "pending.ics").read_bytes() == candidate
+    pending_path = test_directory / "pending.json"
+    confirmed, unconfirmed = json.loads(pending_path.read_text()).values()
+    assert confirmed["payload"]["summary"] == "Importado A"
+    assert "api_id" in confirmed
+    assert unconfirmed["payload"]["summary"] == "Importado B"
+    assert "api_id" not in unconfirmed
+
+    new_events.main(test_directory)
+
+    exported = client.get("/v1/events/export").json()
+    assert [event["summary"] for event in exported] == [
+        "Evento de prueba",
         "Importado A",
         "Importado B",
     ]
+    assert exported[1]["id"] == confirmed["api_id"]
+    assert local_api.uploads == ["Importado A", "Importado B", "Importado B"]
+    assert enrichment.call_count == 2
+    download.assert_called_once()
+    assert snapshot.read_bytes() == candidate
+    assert not pending_path.exists()
+    assert not (test_directory / "pending.ics").exists()
+
+
+def test_import_resumes_after_quota_is_restored(
+    client, local_api, test_directory, monkeypatch
+):
+    existing = make_event("existing", "Evento de prueba")
+    original = make_calendar(existing)
+    snapshot = test_directory / "basic.ics"
+    snapshot.write_bytes(original)
+    candidate = make_calendar(existing, make_event("new", "Nuevo evento"))
+    download = Mock(return_value=candidate)
+    monkeypatch.setattr(new_events, "download_calendar", download)
+    monkeypatch.setattr(openai, "api_key", "test-key")
+    sleep = Mock()
+    monkeypatch.setattr(enrich_ia, "time", SimpleNamespace(sleep=sleep))
+
+    def answer(payload):
+        return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+    completion = Mock(
+        side_effect=[
+            openai.error.RateLimitError("Cuota agotada", code="insufficient_quota"),
+            answer({"type": "Feria"}),
+            answer(
+                {
+                    "province": "Madrid",
+                    "community": "Comunidad de Madrid",
+                    "city": "Madrid",
+                }
+            ),
+        ]
+    )
+    monkeypatch.setattr(openai.ChatCompletion, "create", completion)
+
+    with pytest.raises(openai.error.RateLimitError):
+        new_events.main(test_directory)
+
+    assert snapshot.read_bytes() == original
+    assert (test_directory / "pending.ics").read_bytes() == candidate
+    assert local_api.uploads == []
+    sleep.assert_not_called()
+
+    new_events.main(test_directory)
+
+    assert local_api.uploads == ["Nuevo evento"]
+    assert [event["summary"] for event in client.get("/v1/events/export").json()] == [
+        "Evento de prueba",
+        "Nuevo evento",
+    ]
+    assert snapshot.read_bytes() == candidate
+    download.assert_called_once()
+
+
+def test_import_recovers_a_saved_download_before_pending_list_exists(
+    local_api, test_directory, monkeypatch, event_payload
+):
+    existing = make_event("existing", "Evento de prueba")
+    candidate = make_calendar(existing, make_event("new", "Nuevo evento"))
+    (test_directory / "basic.ics").write_bytes(make_calendar(existing))
+    (test_directory / "pending.ics").write_bytes(candidate)
+    download = Mock(
+        side_effect=AssertionError("La descarga pendiente ya está guardada")
+    )
+    monkeypatch.setattr(new_events, "download_calendar", download)
+    monkeypatch.setattr(
+        new_events,
+        "enrich_event",
+        lambda event: {**event_payload, "summary": event["summary"]},
+    )
+
+    new_events.main(test_directory)
+
+    assert local_api.uploads == ["Nuevo evento"]
+    assert (test_directory / "basic.ics").read_bytes() == candidate
+    assert not (test_directory / "pending.ics").exists()
+    download.assert_not_called()

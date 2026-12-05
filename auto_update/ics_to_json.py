@@ -60,52 +60,36 @@ def format_event_dates(component):
     return f"{start.isoformat()} 00:00:00", f"{last_day.isoformat()} 23:59:59"
 
 
+def event_to_payload(component):
+    start_date, end_date = format_event_dates(component)
+    created = component.decoded("created", None) or datetime.datetime.now(pytz.utc)
+    location = str(component.get("location"))
+    return {
+        "summary": str(component.get("summary")),
+        "start_date": start_date,
+        "end_date": end_date,
+        "create_date": convert_to_madrid_tz(created).strftime("%Y-%m-%d %H:%M:%S"),
+        "province": get_province(location),
+        "address": location,
+        "description": str(component.get("description")),
+        "community": "Desconocida",
+        "city": "Desconocida",
+        "type": "Desconocido",
+    }
+
+
 def ics_to_json(ics_file):
     with open(ics_file, "rb") as f:
         gcal = Calendar.from_ical(f.read())
 
     events = []
-    event_id = 1
-
-    for component in gcal.walk():
-        if component.name == "VEVENT":
-            summary = str(component.get("summary"))
-
-            try:
-                start_date, end_date = format_event_dates(component)
-            except (ValueError, OverflowError) as error:
-                print(f"Se omite {summary!r}: {error}", file=sys.stderr)
-                continue
-
-            # Convertir create_dt a la zona horaria de Madrid
-            create_dt = component.decoded("created", None) or datetime.datetime.now(pytz.utc)
-            create_dt = convert_to_madrid_tz(create_dt)
-            create_date = create_dt.strftime("%Y-%m-%d %H:%M:%S")
-
-            location = str(component.get("location"))
-            description = str(component.get("description"))
-
-            province = get_province(location)
-
-            community = "Desconocida"
-            city = "Desconocida"
-            type = "Desconocido"
-
-            event = {
-                "id": event_id,
-                "summary": summary,
-                "start_date": start_date,
-                "end_date": end_date,
-                "create_date": create_date,
-                "province": province,
-                "address": location,
-                "description": description,
-                "community": community,
-                "city": city,
-                "type": type,
-            }
-            events.append(event)
-            event_id += 1
+    for component in gcal.walk("VEVENT"):
+        try:
+            payload = event_to_payload(component)
+        except (ValueError, OverflowError) as error:
+            print(f"Se omite {str(component.get('summary'))!r}: {error}", file=sys.stderr)
+            continue
+        events.append({"id": len(events) + 1, **payload})
 
     return json.dumps(events, indent=4, ensure_ascii=False)
 

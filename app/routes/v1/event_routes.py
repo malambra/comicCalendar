@@ -1,9 +1,11 @@
 import os
 import re
 from datetime import date, datetime
+from email.utils import formatdate
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response, StreamingResponse
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from unidecode import unidecode
 
@@ -12,10 +14,7 @@ from app.utils.cache import get_cached_events  # Importar desde cache.py
 from app.utils.file_operations import EVENTS_FILE
 
 router = APIRouter(prefix="/v1")
-if os.path.exists("/code/events.json"):
-    events_file_path = "/code/events.json"
-else:  # Para correr los tests
-    events_file_path = "events.json"
+events_file_path = EVENTS_FILE
 
 
 def parse_datetime_or_date(value: str) -> datetime:
@@ -39,6 +38,7 @@ def parse_datetime_or_date(value: str) -> datetime:
 @router.get(
     "/events/",
     response_model=EventListResponse,
+    response_model_exclude_none=True,
     description="List events sorted by id.",
     tags=["events"],
 )
@@ -65,9 +65,23 @@ _EXPORT_ETAG_HEADER = {
 }
 
 
+def open_catalog_snapshot():
+    catalog = open(EVENTS_FILE, "rb")
+    try:
+        return catalog, os.fstat(catalog.fileno())
+    except OSError:
+        catalog.close()
+        raise
+
+
+def catalog_chunks(catalog):
+    while chunk := catalog.read(64 * 1024):
+        yield chunk
+
+
 @router.get(
     "/events/export",
-    response_class=FileResponse,
+    response_class=StreamingResponse,
     description=(
         "Descarga el catálogo completo como un array JSON de eventos, sin paginación. "
         "Envía el `ETag` de la descarga anterior en `If-None-Match` "
@@ -101,7 +115,7 @@ _EXPORT_ETAG_HEADER = {
     },
 )
 async def export_events(request: Request) -> Response:
-    metadata = await run_in_threadpool(os.stat, EVENTS_FILE)
+    catalog, metadata = await run_in_threadpool(open_catalog_snapshot)
     version = f'"{metadata.st_mtime_ns:x}-{metadata.st_size:x}"'
     headers = {
         "Cache-Control": "public, no-cache",
@@ -112,19 +126,23 @@ async def export_events(request: Request) -> Response:
     condition = ",".join(request.headers.getlist("if-none-match")).strip()
     tags = re.findall(r'(?:W/)?"[^"]*"', condition)
     if condition == "*" or any(tag.removeprefix("W/") == version for tag in tags):
+        catalog.close()
         return Response(status_code=304, headers=headers)
 
-    return FileResponse(
-        EVENTS_FILE,
-        stat_result=metadata,
+    headers["Content-Length"] = str(metadata.st_size)
+    headers["Last-Modified"] = formatdate(metadata.st_mtime, usegmt=True)
+    return StreamingResponse(
+        catalog_chunks(catalog),
         headers=headers,
         media_type="application/json",
+        background=BackgroundTask(catalog.close),
     )
 
 
 @router.get(
     "/events/{event_id}",
     response_model=Event,
+    response_model_exclude_none=True,
     description="Search event by id.",
     tags=["events"],
 )
@@ -139,6 +157,7 @@ async def read_event(event_id: int):
 @router.get(
     "/events/search/",
     response_model=EventListResponse,
+    response_model_exclude_none=True,
     description=(
         "Devuelve una página de eventos ordenados por fecha de inicio descendente. "
         "Al omitir los filtros, la búsqueda abarca todo el catálogo. "
