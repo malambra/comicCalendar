@@ -11,8 +11,10 @@ services:
     networks:
       containers:
         ipv4_address: 172.21.0.10
+    environment:
+      EVENTS_FILE: /code/data/events.json
     volumes:
-      - ./comiccalendar-events/events.json:/code/events.json
+      - ./comiccalendar-events:/code/data
       - ./app/static:/code/app/static
       - ./.htpasswd:/code/.htpasswd
       - ./.env:/code/.env
@@ -28,8 +30,10 @@ services:
     networks:
       containers:
         ipv4_address: 172.21.0.11
+    environment:
+      EVENTS_FILE: /data/events.json
     volumes:
-      - ./comiccalendar-events/events.json:/app/events.json
+      - ./comiccalendar-events:/data:ro
       - ./notify-last-id/last_processed_id.txt:/app2/last_processed_id.txt
       - ./notify/:/app/
       - ./.env:/app/.env

@@ -102,3 +102,35 @@ def test_export_is_documented(client):
     assert "application/json" in responses["200"]["content"]
     assert "304" in responses
     assert "/static-events" not in paths
+
+
+def test_export_reads_the_snapshot_that_supplied_its_etag(
+    client, catalog, events, monkeypatch
+):
+    from app.routes.v1 import event_routes
+    from app.utils.atomic_files import atomic_write
+
+    original = client.get("/v1/events/export")
+    open_snapshot = event_routes.open_catalog_snapshot
+    updated = [{**events[0], "summary": "Modificado al abrir el fichero"}]
+
+    def open_before_replace():
+        snapshot = open_snapshot()
+        with atomic_write(catalog) as output:
+            json.dump(updated, output)
+        return snapshot
+
+    with monkeypatch.context() as replace_during_export:
+        replace_during_export.setattr(
+            event_routes, "open_catalog_snapshot", open_before_replace
+        )
+        download = client.get("/v1/events/export")
+
+    assert download.content == original.content
+    assert download.headers["etag"] == original.headers["etag"]
+    next_download = client.get(
+        "/v1/events/export", headers={"If-None-Match": original.headers["etag"]}
+    )
+    assert next_download.status_code == 200
+    assert next_download.json() == updated
+    assert next_download.headers["etag"] != original.headers["etag"]

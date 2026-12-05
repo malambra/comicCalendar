@@ -1,151 +1,122 @@
-from icalendar import Calendar
-import copy
-import os
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
 import requests
-import subprocess
+from icalendar import Calendar
 
-def load_calendar(file_path):
-    with open(file_path, 'r') as file:
-        return Calendar.from_ical(file.read())
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-def get_event_key(event):
-    return (str(event.get('UID')), str(event.get('SUMMARY')))
+from app.utils.atomic_files import atomic_write, file_lock, sync_directory
+from auto_update.add_events import get_server_url, send_event
+from auto_update.enrich_ia import enrich_event
+from auto_update.ics_to_json import event_to_payload
 
-def find_discrepant_events(cal1, cal2):
-    events1 = {get_event_key(event): event for event in cal1.walk('VEVENT')}
-    events2 = {get_event_key(event): event for event in cal2.walk('VEVENT')}
-    
-    discrepant_events = []
-    
-    for key, event in events1.items():
-        if key not in events2:
-            discrepant_events.append(event)
-    
-    for key, event in events2.items():
-        if key not in events1:
-            discrepant_events.append(event)
-    
-    return discrepant_events
 
-def create_discrepant_calendar(events):
-    new_cal = Calendar()
-    new_cal.add('prodid', '-//Discrepant Events Calendar//mxm.dk//')
-    new_cal.add('version', '2.0')
-    
-    for event in events:
-        new_cal.add_component(copy.deepcopy(event))
-    
-    return new_cal
+CALENDAR_URL = (
+    "https://calendar.google.com/calendar/ical/"
+    "8crhqvvts7t9ll97v62adearug%40group.calendar.google.com/public/basic.ics"
+)
 
-def save_calendar(calendar, file_path):
-    with open(file_path, 'wb') as file:
-        file.write(calendar.to_ical())
 
-def rotate_calendars():
-    #Delete calendar basicOLD.ics
-    old_calendar='basicOLD.ics'
-    if os.path.exists(old_calendar):
-        os.remove(old_calendar)
+def download_calendar():
+    response = requests.get(CALENDAR_URL, timeout=(5, 60))
+    response.raise_for_status()
+    return response.content
 
-    #Crear un archivo  vacio si no existe
-    current_calendar='basic.ics'
-    if not os.path.exists(current_calendar):
-        content = """BEGIN:VCALENDAR
-PRODID:-//Google Inc//Google Calendar 70.9054//EN
-VERSION:2.0
-CALSCALE:GREGORIAN
-METHOD:PUBLISH
-X-WR-CALNAME:Eventos Cómic España
-X-WR-TIMEZONE:Europe/Madrid
-X-WR-CALDESC:Salones\, exposiciones\, jornadas\, firmas y otros eventos dedicados a la historieta en España.
- Se admite añadir vuestros propios eventos\, previa solicitud a: eventosdecomic@gmail.com
-END:VCALENDAR"""
-        with open(current_calendar, 'w', encoding='utf-8') as file:
-            file.write(content)
-    
-    #Rename basic.ics a basicOLD.ics
-    os.rename(current_calendar, old_calendar)
-    
-    #Donwload basic.ics
-    print("- Downloading basic.ics calendar...")
-    url='https://calendar.google.com/calendar/ical/8crhqvvts7t9ll97v62adearug%40group.calendar.google.com/public/basic.ics'
-    response=requests.get(url)
-    if response.status_code == 200:
-        with open(current_calendar, 'wb') as file:
-            file.write(response.content)
 
-def main():
-    print("")
-    print("Executing Steps:")
-    print("---------------------------------------")
-    # Rotar calendarios
-    print("- Rename calendars...")
-    rotate_calendars()
+def calendar_events(snapshot):
+    calendar = Calendar.from_ical(snapshot)
+    if not isinstance(calendar, Calendar):
+        raise ValueError("La descarga no contiene un calendario iCalendar")
+    events = {}
+    for event in calendar.walk("VEVENT"):
+        uid = event.get("uid")
+        if not uid:
+            raise ValueError("Hay un evento sin UID en el calendario")
+        recurrence = event.decoded("recurrence-id", None)
+        if isinstance(recurrence, datetime) and recurrence.utcoffset() is not None:
+            recurrence = recurrence.astimezone(timezone.utc)
+        key = json.dumps(
+            [str(uid), recurrence.isoformat() if recurrence is not None else None],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        if key in events:
+            raise ValueError(
+                f"El calendario contiene una clave de evento duplicada: {key}"
+            )
+        events[key] = event
+    return events
 
-    # Cargar los calendarios
-    cal1 = load_calendar('basicOLD.ics')
-    cal2 = load_calendar('basic.ics')
 
-    # Encontrar eventos discrepantes
-    print("- Find discrepants events...")
-    discrepant_events = find_discrepant_events(cal1, cal2)
+def save_pending(path, pending):
+    with atomic_write(path) as output:
+        json.dump(pending, output, ensure_ascii=False, indent=2)
 
-    # Crear un nuevo calendario con los eventos discrepantes
-    print("- Creating new calendar with discrepants events...")
-    discrepant_calendar = create_discrepant_calendar(discrepant_events)
 
-    # Guardar el nuevo calendario
-    print("- Saving new calendar...")
-    save_calendar(discrepant_calendar, 'discrepant_events.ics')
+def process_pending(pending, candidates, pending_file):
+    if all("api_id" in event for event in pending.values()):
+        return
 
-    #Convertimos a json el nuevo calendario
-    #result = subprocess.run(['python3', 'ics_to_json.py', 'discrepant_events.ics'], capture_output=True, text=True)
-    try:
-        print("- Exporting new calendar from ics to json...")
-        result = subprocess.run(['python3', 'ics_to_json.py', 'discrepant_events.ics'], capture_output=True, text=True)
-        result.check_returncode()  # Esto lanzará una excepción si el comando falló
-    except subprocess.CalledProcessError as e:
-        print(f"- Error al ejecutar el script: {e}")
-        print(f"- Salida estándar: {e.stdout}")
-        print(f"- Salida de error: {e.stderr}")
-    except Exception as e:
-        print(f"- Excepción inesperada: {e}")
-    
-    #Normalizamos fechas
-    try:
-        print("- Normalize dates in new calendar...")
-        result = subprocess.run(['python3', 'enrich_dates.py', 'discrepant_events.json', 'discrepant_events_dates.json'], capture_output=True, text=True)
-        result.check_returncode()  # Esto lanzará una excepción si el comando falló
-    except subprocess.CalledProcessError as e:
-        print(f"- Error al ejecutar el script: {e}")
-        print(f"- Salida estándar: {e.stdout}")
-        print(f"- Salida de error: {e.stderr}")
-    except Exception as e:
-        print(f"- Excepción inesperada: {e}")
+    server_url = get_server_url()
+    with requests.Session() as session:
+        for key, event in pending.items():
+            if "api_id" in event:
+                continue
+            if "payload" not in event:
+                event["payload"] = enrich_event(event_to_payload(candidates[key]))
+                save_pending(pending_file, pending)
+            event["api_id"] = send_event(
+                {**event["payload"], "source_key": key}, session, server_url
+            )
+            save_pending(pending_file, pending)
+            print(f"Alta confirmada para {key}: {event['api_id']}", flush=True)
 
-    #IA Enrich de datos
-    try:
-        print("- Invoke IA to complete needed parans type, province, community and city...")
-        result = subprocess.run(['python3', 'enrich_ia.py', 'discrepant_events_dates.json', 'events_to_add.json'], capture_output=True, text=True)
-        result.check_returncode()  # Esto lanzará una excepción si el comando falló
-    except subprocess.CalledProcessError as e:
-        print(f"- Error al ejecutar el script: {e}")
-        print(f"- Salida estándar: {e.stdout}")
-        print(f"- Salida de error: {e.stderr}")
-    except Exception as e:
-        print(f"- Excepción inesperada: {e}")
 
-    #Add new events
-    try:
-        print("- Invoke API to add new events...")
-        result = subprocess.run(['python3', 'add_events.py', 'events_to_add.json'], capture_output=True, text=True)
-        result.check_returncode()  # Esto lanzará una excepción si el comando falló
-    except subprocess.CalledProcessError as e:
-        print(f"- Error al ejecutar el script: {e}")
-        print(f"- Salida estándar: {e.stdout}")
-        print(f"- Salida de error: {e.stderr}")
-    except Exception as e:
-        print(f"- Excepción inesperada: {e}")
-    
+def main(directory=Path(__file__).resolve().parent):
+    directory = Path(directory)
+    applied_file = directory / "basic.ics"
+    candidate_file = directory / "pending.ics"
+    pending_file = directory / "pending.json"
+
+    with file_lock(directory / ".import.lock", blocking=False):
+        if pending_file.exists():
+            snapshot = candidate_file.read_bytes()
+            candidates = calendar_events(snapshot)
+            pending = json.loads(pending_file.read_text(encoding="utf-8"))
+        else:
+            previous = applied_file.read_bytes() if applied_file.exists() else None
+            if candidate_file.exists():
+                snapshot = candidate_file.read_bytes()
+                candidates = calendar_events(snapshot)
+            else:
+                snapshot = download_calendar()
+                if snapshot == previous:
+                    print(
+                        "El calendario coincide con la última importación confirmada."
+                    )
+                    return
+                candidates = calendar_events(snapshot)
+                with atomic_write(candidate_file, "wb") as output:
+                    output.write(snapshot)
+            applied = calendar_events(previous) if previous is not None else {}
+            pending = {key: {} for key in candidates if key not in applied}
+            save_pending(pending_file, pending)
+
+        remaining = sum("api_id" not in event for event in pending.values())
+        print(f"Altas pendientes de confirmación: {remaining}", flush=True)
+        process_pending(pending, candidates, pending_file)
+
+        with atomic_write(applied_file, "wb") as output:
+            output.write(snapshot)
+        pending_file.unlink()
+        sync_directory(directory)
+        candidate_file.unlink()
+        sync_directory(directory)
+
+
 if __name__ == "__main__":
     main()

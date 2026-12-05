@@ -97,16 +97,14 @@ TELEGRAM_TOKEN=xxxxxxx
 TELEGRAM_TIMER_SECONDS=30
 ```
 
-- Construimos y arrancamos el proyecto.
+- Colocamos el fichero inicial en el directorio de datos y arrancamos los servicios.
 ```bash
-docker-compose build
-docker-compose up -d
+mkdir -p comiccalendar-events
+test -e comiccalendar-events/events.json || cp ./events.json comiccalendar-events/events.json
+docker compose up -d --build
 ```
 
-- Copiamos el fichero de eventos al volumen.
-```bash
-docker cp ./events.json comiccalendar:/code/events.json
-```
+La API necesita permisos de escritura en `comiccalendar-events/`. Para actualizar un servidor existente, consulta el [despliegue del importador](auto_update/README.md#despliegue-en-un-servidor-existente).
 
 ## Entorno de desarrollo
 Aquí dejo algunos tips para desplegar el proyecto de forma local, de cara ha realizar futuros desarrllos...
@@ -301,7 +299,7 @@ Directorio con los scripts necesarios para insertar y enriquecer los nuevos even
 - **`enrich_dates.py`**: Script encargado de normalizar fechas para añadir la hora en caso de no estar disponible.
 - **`enrich_ia.py`**: Script encargado de enriquecer los eventos para definir el tipo, comunidad y provincia.
 - **`ics_to_json.py`**: Script encargado de convertir a json los calendarios ics.
-- **`new_events.py`**: Script encargado de la descarga del nuevo ics y la generacin uno nuevo con los nuevos eventos.
+- **`new_events.py`**: Descarga el calendario, reanuda las altas pendientes y actualiza la referencia tras confirmarlas.
 
 ### docker-compose.yml
 Fichero de orquestacion par docker-compose.
@@ -398,21 +396,21 @@ python -m pytest -v tests/test_event_writes.py::test_authenticated_crud_is_visib
 | Fichero | Casos | Qué comprueba |
 | --- | ---: | --- |
 | [`test_auth.py`](tests/test_auth.py) | 7 | Credenciales, contenido del JWT y caducidad del token. |
-| [`test_event_routes.py`](tests/test_event_routes.py) | 14 | Listado, detalle, búsqueda por rango, exportación con y sin gzip, revalidación por `ETag` y documentación OpenAPI. |
+| [`test_event_routes.py`](tests/test_event_routes.py) | 15 | Listado, detalle, búsqueda por rango, exportación con y sin gzip, revalidación por `ETag`, consistencia al sustituir el catálogo y documentación OpenAPI. |
 | [`test_ics_to_json.py`](tests/test_ics_to_json.py) | 6 | Eventos de día completo, fin exclusivo, duración, cambio de hora y conversión a la zona de Madrid. |
-| [`test_event_writes.py`](tests/test_event_writes.py) | 7 | Altas concurrentes, creación, edición y borrado, permisos, fechas inválidas y conservación del catálogo ante un fallo de escritura. |
-| [`test_calendar_sync.py`](tests/test_calendar_sync.py) | 4 | Cambios de fecha y título por `UID`, conservación del `.ics` ante una descarga fallida y reintentos de lotes sin duplicados. |
+| [`test_event_writes.py`](tests/test_event_writes.py) | 8 | Altas concurrentes, deduplicación, creación, edición y borrado, permisos, fechas inválidas y conservación del catálogo ante un fallo de escritura. |
+| [`test_calendar_sync.py`](tests/test_calendar_sync.py) | 10 | Identidad por `UID`, recurrencias, preservación del calendario si falla la descarga, reanudación después de falta de créditos o fallo de la API y recuperación de una descarga pendiente. |
 | [`test_notify.py`](tests/test_notify.py) | 1 | Reintento de un aviso de Telegram que falló, sin repetir envíos completados. |
 
 ### Resultado esperado
 
-Con todas las dependencias instaladas, la suite recoge **39 casos**. El resumen incluye `31 passed, 8 xfailed`.
+Con todas las dependencias instaladas, la suite recoge **47 casos**. El resumen incluye `44 passed, 3 xfailed`.
 
 - `passed` indica que el caso pasó.
 - `xfailed` indica que el caso se ejecutó y reprodujo un fallo conocido. `-rx` muestra el motivo de cada uno.
 - `failed` indica un fallo que requiere revisión. Como las marcas `xfail` son estrictas, pytest señala como `XPASS(strict)` un caso que empieza a pasar antes de retirar la marca.
 
-Si falta la dependencia `python-telegram-bot`, pytest omite el caso de Telegram y el resumen pasa a ser `31 passed, 1 skipped, 7 xfailed`.
+Si falta la dependencia `python-telegram-bot`, pytest omite el caso de Telegram y el resumen pasa a ser `44 passed, 1 skipped, 2 xfailed`.
 
 ## Contribuciones
 ¡Toda ayuda será buen recibida!, así que si quieres contribuir, hazlo lo mas ordenado posible. [guía](CONTRIBUTING.md)

@@ -246,7 +246,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 # Función para comprobar los eventos 
 async def check_events(context: ContextTypes.DEFAULT_TYPE) -> None:
-    events_file_path = "./events.json"
+    events_file_path = os.getenv("EVENTS_FILE", "./events.json")
     last_id_file_path = "../app2/last_processed_id.txt"
     
     # Leer el último ID procesado

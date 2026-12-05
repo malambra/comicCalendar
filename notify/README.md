@@ -4,11 +4,9 @@ Las notificaciones se realizan via Telegram. Los usuarios pueden gernerar multip
 
 ## Proceso.
 
-Cada intervalo de tiempo definido:
-- El bot recorre el fichero de preferencias y para cada usuario
-    - Para cada evento en el fichero de la última insercion **events_to_add.json**
-        - Compara la fecha de modificación del fichero y la de la última notificación al usuario. 
-            - En caso de que el fichero, sea más reciente, notifica el evento y actualiza la fecha de notificación.
+El bot lee el catálogo publicado en `events.json` y busca los eventos con un ID mayor que el último procesado. Envía los avisos según las preferencias de cada usuario y actualiza `last_processed_id.txt`.
+
+Docker Compose configura `EVENTS_FILE` para leer el mismo catálogo que la API. En una ejecución local, la ruta predeterminada es `./events.json`.
 
 ## Pre-Requisitos
 

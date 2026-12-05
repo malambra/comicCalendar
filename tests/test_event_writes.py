@@ -58,7 +58,13 @@ def test_missing_or_expired_token_cannot_write(client, auth_module, catalog, exp
     assert catalog.read_bytes() == original
 
 
-def test_concurrent_creates_keep_both_events(application, auth_headers, event_payload):
+@pytest.mark.parametrize(
+    "repeat_source", [False, True], ids=["distinct", "same-source"]
+)
+def test_concurrent_creates(application, auth_headers, event_payload, repeat_source):
+    if repeat_source:
+        event_payload = {**event_payload, "source_key": "test-uid"}
+
     async def create_and_export():
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(
@@ -79,18 +85,20 @@ def test_concurrent_creates_keep_both_events(application, auth_headers, event_pa
             return created, await client.get("/v1/events/export")
 
     created, exported = asyncio.run(create_and_export())
-    assert [response.status_code for response in created] == [201, 201]
     added = [response.json() for response in created]
-    assert added[0]["id"] != added[1]["id"]
     assert exported.status_code == 200
     assert all(event in exported.json() for event in added)
+    if repeat_source:
+        assert sorted(response.status_code for response in created) == [200, 201]
+        assert added[0] == added[1]
+        assert (
+            sum(event.get("source_key") == "test-uid" for event in exported.json()) == 1
+        )
+    else:
+        assert [response.status_code for response in created] == [201, 201]
+        assert added[0]["id"] != added[1]["id"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="La escritura actual trunca el catálogo antes de guardar el nuevo JSON",
-)
 def test_failed_save_preserves_catalog(
     client, auth_headers, event_payload, catalog, monkeypatch
 ):

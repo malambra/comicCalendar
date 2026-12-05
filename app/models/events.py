@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime
 
@@ -16,6 +16,7 @@ class Event(BaseModel):
     type: str
     address: str
     description: str
+    source_key: Optional[str] = Field(None, min_length=1)
 
 
 class EventMod(BaseModel):
@@ -30,6 +31,7 @@ class EventMod(BaseModel):
     type: Optional[str] = None
     address: Optional[str] = None
     description: Optional[str] = None
+    source_key: Optional[str] = Field(None, min_length=1)
 
 
 class EventListResponse(BaseModel):
