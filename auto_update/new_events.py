@@ -1,3 +1,4 @@
+import argparse
 import json
 import sys
 from datetime import datetime, timezone
@@ -52,6 +53,18 @@ def calendar_events(snapshot):
     return events
 
 
+def require_calendar_events(snapshot, source):
+    try:
+        events = calendar_events(snapshot)
+    except ValueError as error:
+        raise ValueError(
+            f"{source} no contiene un calendario válido. {error}"
+        ) from error
+    if not events:
+        raise ValueError(f"{source} contiene cero eventos. Importación detenida.")
+    return events
+
+
 def save_pending(path, pending):
     with atomic_write(path) as output:
         json.dump(pending, output, ensure_ascii=False, indent=2)
@@ -76,7 +89,7 @@ def process_pending(pending, candidates, pending_file):
             print(f"Alta confirmada para {key}: {event['api_id']}", flush=True)
 
 
-def main(directory=Path(__file__).resolve().parent):
+def main(directory=Path(__file__).resolve().parent, *, initial_import=False):
     directory = Path(directory)
     applied_file = directory / "basic.ics"
     candidate_file = directory / "pending.ics"
@@ -85,13 +98,28 @@ def main(directory=Path(__file__).resolve().parent):
     with file_lock(directory / ".import.lock", blocking=False):
         if pending_file.exists():
             snapshot = candidate_file.read_bytes()
-            candidates = calendar_events(snapshot)
+            candidates = require_calendar_events(snapshot, candidate_file.name)
             pending = json.loads(pending_file.read_text(encoding="utf-8"))
         else:
-            previous = applied_file.read_bytes() if applied_file.exists() else None
+            if applied_file.exists():
+                if initial_import:
+                    raise RuntimeError(
+                        "Ya existe basic.ics. Usa la importación habitual."
+                    )
+                previous = applied_file.read_bytes()
+                applied = require_calendar_events(previous, applied_file.name)
+            elif initial_import:
+                previous = None
+                applied = {}
+            else:
+                raise RuntimeError(
+                    "Falta basic.ics. Restaura la última referencia confirmada. "
+                    "Usa --initial-import solo para una primera carga."
+                )
+
             if candidate_file.exists():
                 snapshot = candidate_file.read_bytes()
-                candidates = calendar_events(snapshot)
+                candidates = require_calendar_events(snapshot, candidate_file.name)
             else:
                 snapshot = download_calendar()
                 if snapshot == previous:
@@ -99,10 +127,9 @@ def main(directory=Path(__file__).resolve().parent):
                         "El calendario coincide con la última importación confirmada."
                     )
                     return
-                candidates = calendar_events(snapshot)
+                candidates = require_calendar_events(snapshot, "La descarga")
                 with atomic_write(candidate_file, "wb") as output:
                     output.write(snapshot)
-            applied = calendar_events(previous) if previous is not None else {}
             pending = {key: {} for key in candidates if key not in applied}
             save_pending(pending_file, pending)
 
@@ -119,4 +146,13 @@ def main(directory=Path(__file__).resolve().parent):
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(
+        description="Importar eventos del calendario a ComicPlan."
+    )
+    parser.add_argument(
+        "--initial-import",
+        action="store_true",
+        help="Autoriza la primera carga de un catálogo vacío sin basic.ics.",
+    )
+    args = parser.parse_args()
+    main(initial_import=args.initial_import)
