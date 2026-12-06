@@ -383,6 +383,8 @@ python -m pytest -q -rx
 
 En las siguientes ejecuciones basta con activar el entorno y repetir `python -m pytest -q -rx`. Usa `deactivate` para salir del entorno virtual.
 
+El [workflow de pruebas](.github/workflows/tests.yml) ejecuta la suite completa en cada PR con Python 3.12.16, incluidos los casos de primera carga y recuperación del importador.
+
 Para listar los casos o ejecutar un fichero o un test concreto, usa el comando correspondiente.
 
 ```bash
@@ -399,18 +401,18 @@ python -m pytest -v tests/test_event_writes.py::test_authenticated_crud_is_visib
 | [`test_event_routes.py`](tests/test_event_routes.py) | 15 | Listado, detalle, búsqueda por rango, exportación con y sin gzip, revalidación por `ETag`, consistencia al sustituir el catálogo y documentación OpenAPI. |
 | [`test_ics_to_json.py`](tests/test_ics_to_json.py) | 6 | Eventos de día completo, fin exclusivo, duración, cambio de hora y conversión a la zona de Madrid. |
 | [`test_event_writes.py`](tests/test_event_writes.py) | 8 | Altas concurrentes, deduplicación, creación, edición y borrado, permisos, fechas inválidas y conservación del catálogo ante un fallo de escritura. |
-| [`test_calendar_sync.py`](tests/test_calendar_sync.py) | 10 | Identidad por `UID`, recurrencias, preservación del calendario si falla la descarga, reanudación después de falta de créditos o fallo de la API y recuperación de una descarga pendiente. |
+| [`test_calendar_sync.py`](tests/test_calendar_sync.py) | 18 | Identidad por `UID`, recurrencias, protección ante descargas vacías y referencias ausentes o inválidas, primera carga explícita y reanudación de lotes pendientes. |
 | [`test_notify.py`](tests/test_notify.py) | 1 | Reintento de un aviso de Telegram que falló, sin repetir envíos completados. |
 
 ### Resultado esperado
 
-Con todas las dependencias instaladas, la suite recoge **47 casos**. El resumen incluye `44 passed, 3 xfailed`.
+Con todas las dependencias instaladas, la suite recoge **55 casos**. El resumen incluye `52 passed, 3 xfailed`.
 
 - `passed` indica que el caso pasó.
 - `xfailed` indica que el caso se ejecutó y reprodujo un fallo conocido. `-rx` muestra el motivo de cada uno.
 - `failed` indica un fallo que requiere revisión. Como las marcas `xfail` son estrictas, pytest señala como `XPASS(strict)` un caso que empieza a pasar antes de retirar la marca.
 
-Si falta la dependencia `python-telegram-bot`, pytest omite el caso de Telegram y el resumen pasa a ser `44 passed, 1 skipped, 2 xfailed`.
+Si falta la dependencia `python-telegram-bot`, pytest omite el caso de Telegram y el resumen pasa a ser `52 passed, 1 skipped, 2 xfailed`.
 
 ## Contribuciones
 ¡Toda ayuda será buen recibida!, así que si quieres contribuir, hazlo lo mas ordenado posible. [guía](CONTRIBUTING.md)
