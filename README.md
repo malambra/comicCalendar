@@ -50,6 +50,25 @@ Las funcionalidades más destacadas son:
 
 En las operaciones protegidas, envía `Authorization: Bearer <token>`. `GET /static-events` sigue disponible como alias de compatibilidad para la descarga completa. Los parámetros, cuerpos de petición y respuestas se detallan en [Swagger](https://api.comicplan.com/docs).
 
+## Generar imágenes para un carrusel de Instagram
+
+Desde la raíz del proyecto, con Python 3.11 o posterior, instala Pillow y ejecuta el generador.
+
+```bash
+python3 -m pip install -r generate_carousel/requirements.txt
+python3 generate_carousel/generar.py
+```
+
+El script pide la fecha de inicio y la de fin en formato `AAAA-MM-DD`. Consulta todas las páginas de la API pública y genera una ficha vertical de 1080 × 1350 por evento, con fondo amarillo, la ciudad en una banda negra y el título destacado. Los archivos PNG se numeran en orden cronológico y cada ejecución crea una carpeta nueva dentro de `build/carrusel-instagram/`.
+
+Para incorporar carteles, guárdalos en una carpeta con el ID del evento como nombre de archivo, por ejemplo `11543.jpg`. El ID aparece al final del nombre de cada PNG generado. Con `--carteles` el generador incluye los JPG, PNG o WebP que encuentre por ID y conserva sus proporciones. Si no encuentra uno, compone la ficha con la fecha, el horario y el lugar disponibles.
+
+```bash
+python3 generate_carousel/generar.py 2026-12-19 2026-12-21 --carteles ~/Downloads/carteles
+```
+
+Las fechas por argumentos son opcionales. Puedes elegir otro destino con `--salida` y editar la composición y los colores en [plantilla.py](generate_carousel/plantilla.py).
+
 ## QuickStart
 Para ejecutar el proyecto basta con:
 
