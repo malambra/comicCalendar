@@ -12,7 +12,7 @@ from urllib.request import urlopen
 
 from PIL import Image, ImageOps
 
-from plantilla import renderizar
+from plantilla import renderizar, renderizar_cierre, renderizar_portada
 
 
 API = "https://api.comicplan.com/v1/events/search/"
@@ -123,10 +123,12 @@ def generar(eventos, inicio, fin, salida, directorio_carteles=None):
     salida.mkdir(parents=True, exist_ok=True)
     marca = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     destino = salida / f"{inicio}_a_{fin}_{marca}"
-    digitos = max(2, len(str(len(eventos))))
+    ultimo = len(eventos) + 1
+    digitos = max(2, len(str(ultimo)))
     with TemporaryDirectory(dir=salida) as temporal:
         imagenes = Path(temporal) / "imagenes"
         imagenes.mkdir()
+        renderizar_portada(inicio, fin).save(imagenes / f"{0:0{digitos}d}-portada.png")
         for numero, evento in enumerate(eventos, start=1):
             ruta = carteles.get(str(evento["id"]))
             cartel = None
@@ -140,13 +142,14 @@ def generar(eventos, inicio, fin, salida, directorio_carteles=None):
                     ) from error
             imagen = renderizar(evento, cartel)
             imagen.save(imagenes / nombre_imagen(evento, numero, digitos))
+        renderizar_cierre().save(imagenes / f"{ultimo:0{digitos}d}-cierre.png")
         imagenes.rename(destino)
     return destino
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Genera una imagen de Instagram por evento de ComicPlan."
+        description="Genera un carrusel de Instagram con portada, fichas de ComicPlan y cierre."
     )
     parser.add_argument(
         "inicio", nargs="?", help="fecha de inicio en formato AAAA-MM-DD"
@@ -194,7 +197,9 @@ def main():
         print(f"No se pudo generar el carrusel: {error}", file=sys.stderr)
         return 1
 
-    print(f"Imágenes generadas: {len(eventos)}")
+    print(
+        f"{len(eventos) + 2} imágenes generadas ({len(eventos)} fichas, portada y cierre)."
+    )
     print(destino.resolve())
     return 0
 
