@@ -7,8 +7,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 
-ANCHO, ALTO = 1080, 1350
+ANCHO, ALTO = 1080, 1200
+ALTO_DISENO = 1350
+MARGEN_VERTICAL = 30
 AMARILLO, TINTA, CREMA, AZUL = "#ffdb4f", "#14110e", "#fff3ca", "#7ecde7"
+PAPEL = "#fff9e9"
 RECURSOS = Path(__file__).with_name("assets")
 DIAS = ("LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO")
 MESES = (
@@ -24,6 +27,20 @@ MESES = (
     "OCT",
     "NOV",
     "DIC",
+)
+MESES_LARGOS = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
 )
 
 
@@ -111,11 +128,123 @@ def ajustar(dibujo, texto, ancho, tamano, minimo, max_lineas, negrita, alto=None
     return texto, font, borde
 
 
-def escribir(dibujo, bloque, x, y, color):
+def escribir(dibujo, bloque, x, y, color, alineacion="left"):
     texto, font, (izq, arriba, _, _) = bloque
     dibujo.multiline_text(
-        (x - izq, y - arriba), texto, font=font, fill=color, spacing=8
+        (x - izq, y - arriba), texto, font=font, fill=color, spacing=8, align=alineacion
     )
+
+
+def texto_centrado(
+    dibujo, texto, y, ancho, tamano, minimo, centro=ANCHO // 2, lineas=1
+):
+    bloque = ajustar(dibujo, texto, ancho, tamano, minimo, lineas, True)
+    izq, _, dcha, _ = bloque[2]
+    escribir(dibujo, bloque, centro - (dcha - izq) // 2, y, TINTA, "center")
+
+
+def marco(dibujo, caja):
+    dibujo.rectangle(tuple(coordenada + 13 for coordenada in caja), fill=TINTA)
+    dibujo.rectangle(caja, fill=PAPEL, outline=TINTA, width=4)
+
+
+def flecha(dibujo, x, y, largo, color):
+    punta = x + largo
+    dibujo.line((x, y, punta, y), fill=color, width=5)
+    dibujo.line(
+        ((punta - 16, y - 12), (punta, y), (punta - 16, y + 12)), fill=color, width=5
+    )
+
+
+def intervalo_portada(inicio, fin):
+    primero = f"{inicio.day} de {MESES_LARGOS[inicio.month - 1]}"
+    ultimo = f"{fin.day} de {MESES_LARGOS[fin.month - 1]} de {fin.year}"
+    if inicio == fin:
+        return ultimo
+    if inicio.year != fin.year:
+        return f"Del {primero} de {inicio.year} al {ultimo}"
+    if inicio.month == fin.month:
+        return f"Del {inicio.day} al {ultimo}"
+    return f"Del {primero} al {ultimo}"
+
+
+def ajustar_lienzo(imagen):
+    composicion = ImageOps.contain(
+        imagen, (ANCHO, ALTO - 2 * MARGEN_VERTICAL), Image.Resampling.LANCZOS
+    )
+    lienzo = Image.new("RGB", (ANCHO, ALTO), AMARILLO)
+    x = (ANCHO - composicion.width) // 2
+    y = (ALTO - composicion.height) // 2
+    lienzo.paste(composicion, (x, y))
+    return lienzo
+
+
+def renderizar_portada(inicio, fin):
+    imagen = Image.new("RGB", (ANCHO, ALTO_DISENO), AMARILLO)
+    dibujo = ImageDraw.Draw(imagen)
+
+    marca = ajustar(dibujo, "COMICPLAN · AGENDA", 900, 35, 29, 1, True)
+    escribir(dibujo, marca, 62, 58, TINTA)
+    dibujo.line((62, 116, 1018, 116), fill=TINTA, width=4)
+    marco(dibujo, (66, 165, 1002, 1241))
+    dibujo.polygon(
+        (
+            (422, 140),
+            (657, 143),
+            (651, 157),
+            (659, 168),
+            (652, 182),
+            (658, 195),
+            (424, 192),
+            (431, 179),
+            (423, 167),
+            (430, 154),
+        ),
+        fill=AZUL,
+    )
+
+    texto_centrado(dibujo, "EVENTOS DE", 274, 827, 153, 113)
+    texto_centrado(dibujo, "CÓMIC", 456, 827, 219, 169)
+    dibujo.line(((611, 659), (710, 666), (802, 661)), fill=AZUL, width=10)
+    dibujo.line((143, 757, 937, 757), fill=TINTA, width=5)
+    texto_centrado(dibujo, intervalo_portada(inicio, fin), 804, 798, 52, 34, lineas=2)
+    texto_centrado(dibujo, "En España", 937, 760, 36, 30)
+
+    marco(dibujo, (136, 1086, 944, 1172))
+    texto_centrado(
+        dibujo, "Desliza para ver los de tu ciudad", 1111, 660, 43, 33, centro=505
+    )
+    flecha(dibujo, 852, 1128, 58, TINTA)
+    return ajustar_lienzo(imagen)
+
+
+def renderizar_cierre():
+    imagen = Image.new("RGB", (ANCHO, ALTO_DISENO), AMARILLO)
+    dibujo = ImageDraw.Draw(imagen)
+
+    for texto, y in (("¿MÁS PLANES DE", 111), ("CÓMIC CERCA DE TI?", 259)):
+        titular = ajustar(dibujo, texto, 968, 127, 90, 1, True)
+        escribir(dibujo, titular, 56, y, TINTA)
+
+    marco(dibujo, (57, 451, 1010, 742))
+    texto_centrado(dibujo, "Consulta la agenda en", 495, 851, 46, 34)
+    texto_centrado(dibujo, "comicplan.com", 567, 851, 143, 105)
+    dibujo.line(((156, 699), (398, 694), (673, 694), (915, 699)), fill=AZUL, width=10)
+
+    dibujo.rectangle((93, 809, 987, 992), fill=TINTA)
+    flecha(dibujo, 136, 900, 73, PAPEL)
+    telegram = ajustar(dibujo, "Activa las alertas en Telegram", 705, 50, 36, 1, True)
+    escribir(dibujo, telegram, 246, 855, PAPEL)
+    usuario = ajustar(dibujo, "@eventoscomic_bot", 705, 38, 32, 1, False)
+    escribir(dibujo, usuario, 246, 913, AZUL)
+
+    marco(dibujo, (107, 1053, 960, 1247))
+    texto_centrado(dibujo, "Guarda esta agenda y compártela", 1092, 760, 48, 36)
+    texto_centrado(dibujo, "con quien se apunta a todo", 1151, 760, 45, 34)
+    dibujo.line(
+        ((379, 1214), (481, 1218), (597, 1215), (707, 1207)), fill=AZUL, width=8
+    )
+    return ajustar_lienzo(imagen)
 
 
 def mostrar_cartel(imagen, dibujo, cartel, caja):
@@ -133,7 +262,7 @@ def mostrar_cartel(imagen, dibujo, cartel, caja):
 
 
 def renderizar(evento, cartel=None):
-    imagen = Image.new("RGB", (ANCHO, ALTO), AMARILLO)
+    imagen = Image.new("RGB", (ANCHO, ALTO_DISENO), AMARILLO)
     dibujo = ImageDraw.Draw(imagen)
 
     def texto(valor, x, y, ancho, tamano, minimo, lineas=1, negrita=True):
@@ -172,7 +301,7 @@ def renderizar(evento, cartel=None):
     titulo = ajustar(dibujo, nombre.upper(), 968, 100, 42, 2, True, alto=148)
     escribir(dibujo, titulo, 56, 198, TINTA)
     y = max(335, 198 + titulo[2][3] - titulo[2][1] + 37)
-    pie = ALTO - 84
+    pie = ALTO_DISENO - 84
     fin_cuerpo = pie - 60
 
     dia, fecha, anio, horas = horario(evento)
@@ -244,4 +373,4 @@ def renderizar(evento, cartel=None):
     dibujo.line((56, pie + 17, 112, pie + 17), fill=TINTA, width=5)
     dibujo.line(((96, pie + 5), (112, pie + 17), (96, pie + 29)), fill=TINTA, width=5)
     texto("comicplan.com", 131, pie, 700, 40, 32)
-    return imagen
+    return ajustar_lienzo(imagen)

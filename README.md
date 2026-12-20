@@ -59,9 +59,9 @@ python3 -m pip install -r generate_carousel/requirements.txt
 python3 generate_carousel/generar.py
 ```
 
-El script pide la fecha de inicio y la de fin en formato `AAAA-MM-DD`. Consulta todas las páginas de la API pública y genera una ficha vertical de 1080 × 1350 por evento, con fondo amarillo, la ciudad en una banda negra y el título destacado. Los archivos PNG se numeran en orden cronológico y cada ejecución crea una carpeta nueva dentro de `build/carrusel-instagram/`.
+El script pide la fecha de inicio y la de fin en formato `AAAA-MM-DD`. Consulta todas las páginas de la API pública y genera un carrusel de PNG de 1080 × 1200. La composición queda dentro de la zona cuadrada central para proteger el texto y los carteles si se recortan los bordes superior e inferior. La portada muestra las fechas consultadas, las fichas de eventos se ordenan cronológicamente y el cierre apunta a comicplan.com y a las alertas en Telegram. Los archivos se numeran en ese orden y cada carrusel se guarda en una carpeta nueva dentro de `build/carrusel-instagram/`.
 
-Para incorporar carteles, guárdalos en una carpeta con el ID del evento como nombre de archivo, por ejemplo `11543.jpg`. El ID aparece al final del nombre de cada PNG generado. Con `--carteles` el generador incluye los JPG, PNG o WebP que encuentre por ID y conserva sus proporciones. Si no encuentra uno, compone la ficha con la fecha, el horario y el lugar disponibles.
+Para incorporar carteles, guárdalos en una carpeta con el ID del evento como nombre de archivo, por ejemplo `11543.jpg`. El ID aparece al final del nombre de cada ficha de evento. Con `--carteles` el generador incluye los JPG, PNG o WebP que encuentre por ID y conserva sus proporciones. Si no encuentra uno, compone la ficha con la fecha, el horario y el lugar disponibles.
 
 ```bash
 python3 generate_carousel/generar.py 2026-12-19 2026-12-21 --carteles ~/Downloads/carteles
