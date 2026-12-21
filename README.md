@@ -69,6 +69,25 @@ python3 generate_carousel/generar.py 2026-12-19 2026-12-21 --carteles ~/Download
 
 Las fechas por argumentos son opcionales. Puedes elegir otro destino con `--salida` y editar la composición y los colores en [plantilla.py](generate_carousel/plantilla.py).
 
+## Generar un reel de Instagram
+
+Desde la raíz del proyecto, instala las dependencias del reel y ejecuta el generador.
+
+```bash
+python3 -m pip install -r generate_carousel/requirements-reel.txt
+python3 generate_carousel/generar_reel.py
+```
+
+El script pide ambas fechas en formato `AAAA-MM-DD` y guarda un MP4 vertical de 1080 × 1920 en `build/reels-instagram/`. La portada indica cuántos eventos hay y el intervalo consultado. El vídeo muestra las fichas en orden cronológico y termina con comicplan.com y el bot de Telegram. Puedes ajustar los cuatro segundos por ficha con `--segundos-evento` o elegir otra carpeta con `--salida`.
+
+Puedes usar el mismo directorio de carteles del carrusel, con archivos como `11543.jpg`.
+
+```bash
+python3 generate_carousel/generar_reel.py 2026-12-19 2026-12-21 --carteles ~/Downloads/carteles
+```
+
+También puedes añadir `--descargar-carteles carteles.json` y asociar cada ID con una URL HTTPS directa a una imagen, usando un JSON como `{"11543": "https://ejemplo.com/cartel.jpg"}`. El script da prioridad al cartel local, usa la URL cuando está indicada y compone una ficha de datos para los eventos sin imagen. Puedes editar el diseño rojo en [plantilla_reel.py](generate_carousel/plantilla_reel.py).
+
 ## QuickStart
 Para ejecutar el proyecto basta con:
 

@@ -118,6 +118,14 @@ def buscar_carteles(directorio, eventos):
     return carteles
 
 
+def abrir_cartel(ruta):
+    try:
+        with Image.open(ruta) as original:
+            return ImageOps.exif_transpose(original).convert("RGBA")
+    except (OSError, Image.DecompressionBombError) as error:
+        raise ValueError(f"No se puede abrir el cartel {ruta}: {error}") from error
+
+
 def generar(eventos, inicio, fin, salida, directorio_carteles=None):
     carteles = buscar_carteles(directorio_carteles, eventos)
     salida.mkdir(parents=True, exist_ok=True)
@@ -131,15 +139,7 @@ def generar(eventos, inicio, fin, salida, directorio_carteles=None):
         renderizar_portada(inicio, fin).save(imagenes / f"{0:0{digitos}d}-portada.png")
         for numero, evento in enumerate(eventos, start=1):
             ruta = carteles.get(str(evento["id"]))
-            cartel = None
-            if ruta is not None:
-                try:
-                    with Image.open(ruta) as original:
-                        cartel = ImageOps.exif_transpose(original).convert("RGBA")
-                except (OSError, Image.DecompressionBombError) as error:
-                    raise ValueError(
-                        f"No se puede abrir el cartel {ruta}: {error}"
-                    ) from error
+            cartel = abrir_cartel(ruta) if ruta is not None else None
             imagen = renderizar(evento, cartel)
             imagen.save(imagenes / nombre_imagen(evento, numero, digitos))
         renderizar_cierre().save(imagenes / f"{ultimo:0{digitos}d}-cierre.png")
@@ -147,10 +147,7 @@ def generar(eventos, inicio, fin, salida, directorio_carteles=None):
     return destino
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Genera un carrusel de Instagram con portada, fichas de ComicPlan y cierre."
-    )
+def argumentos_comunes(parser, salida):
     parser.add_argument(
         "inicio", nargs="?", help="fecha de inicio en formato AAAA-MM-DD"
     )
@@ -158,29 +155,41 @@ def main():
     parser.add_argument(
         "--salida",
         type=Path,
-        default=SALIDA,
-        help="directorio donde guardar el carrusel",
+        default=salida,
+        help="directorio donde guardar el resultado",
     )
     parser.add_argument(
         "--carteles",
         type=Path,
         help="carpeta con carteles nombrados por ID, por ejemplo 11543.jpg",
     )
+
+
+def leer_intervalo(args):
+    inicio = (
+        fecha(args.inicio)
+        if args.inicio is not None
+        else pedir_fecha("Fecha de inicio")
+    )
+    fin = (
+        fecha(args.fin)
+        if args.fin is not None
+        else pedir_fecha("Fecha de fin", minima=inicio)
+    )
+    if fin < inicio:
+        raise ValueError("La fecha de fin debe ser igual o posterior a la de inicio.")
+    return inicio, fin
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Genera un carrusel de Instagram con portada, fichas de ComicPlan y cierre."
+    )
+    argumentos_comunes(parser, SALIDA)
     args = parser.parse_args()
 
     try:
-        inicio = (
-            fecha(args.inicio)
-            if args.inicio is not None
-            else pedir_fecha("Fecha de inicio")
-        )
-        fin = (
-            fecha(args.fin)
-            if args.fin is not None
-            else pedir_fecha("Fecha de fin", minima=inicio)
-        )
-        if fin < inicio:
-            parser.error("La fecha de fin debe ser igual o posterior a la de inicio.")
+        inicio, fin = leer_intervalo(args)
     except ValueError as error:
         parser.error(str(error))
     except (EOFError, KeyboardInterrupt):
