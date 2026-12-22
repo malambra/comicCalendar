@@ -261,6 +261,15 @@ def mostrar_cartel(imagen, dibujo, cartel, caja):
     imagen.paste(cartel, (izq, arriba), cartel)
 
 
+def titulo_evento(evento, localidad):
+    titulo = evento["summary"].strip()
+    if localidad:
+        return re.sub(
+            rf"\s+en\s+{re.escape(localidad)}$", "", titulo, flags=re.IGNORECASE
+        )
+    return titulo
+
+
 def renderizar(evento, cartel=None):
     imagen = Image.new("RGB", (ANCHO, ALTO_DISENO), AMARILLO)
     dibujo = ImageDraw.Draw(imagen)
@@ -293,11 +302,7 @@ def renderizar(evento, cartel=None):
         escribir(dibujo, bloque, x + 24, 97 - (abajo - arriba) // 2, TINTA)
 
     dibujo.line(((58, 168), (117, 173), (170, 170), (209, 162)), fill=AZUL, width=8)
-    nombre = evento["summary"].strip()
-    if localidad:
-        nombre = re.sub(
-            rf"\s+en\s+{re.escape(localidad)}$", "", nombre, flags=re.IGNORECASE
-        )
+    nombre = titulo_evento(evento, localidad)
     titulo = ajustar(dibujo, nombre.upper(), 968, 100, 42, 2, True, alto=148)
     escribir(dibujo, titulo, 56, 198, TINTA)
     y = max(335, 198 + titulo[2][3] - titulo[2][1] + 37)
