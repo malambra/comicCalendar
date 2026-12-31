@@ -21,7 +21,11 @@ for event in events:
     comunidad = event['community']
     provincia = event['province']
     tipo = event['type']
-    fecha_inicio = datetime.strptime(event['start_date'], '%Y-%m-%d %H:%M:%S')
+    try:
+        fecha_inicio = datetime.fromisoformat(event['start_date'])
+    except ValueError:
+        # Conservar las fechas sin ceros iniciales que admite strptime.
+        fecha_inicio = datetime.strptime(event['start_date'], '%Y-%m-%d %H:%M:%S')
     año = fecha_inicio.year
     
     # Incrementar el total de eventos por comunidad y año
